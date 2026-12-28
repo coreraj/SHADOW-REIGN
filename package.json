@@ -1,0 +1,26 @@
+{
+  "name": "shadow-reign",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SHADOW REIGN — Premium 3D Fighting Game built with Three.js, TypeScript, Rapier.js, and Howler.js",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.14.0",
+    "howler": "^2.2.4",
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/howler": "^2.2.12",
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11",
+    "vitest": "^3.0.4"
+  }
+}

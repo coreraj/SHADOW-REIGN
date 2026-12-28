@@ -1,0 +1,63 @@
+import { ArenaConfig, ArenaId } from './types';
+
+export const ARENAS: Record<ArenaId, ArenaConfig> = {
+  temple: {
+    id: 'temple',
+    name: 'ABANDONED TEMPLE',
+    subtitle: 'Sanctum of the Fallen Moon',
+    description: 'Ancient weathered stonework bathed in cold moonlight, flickering iron braziers, drifting autumn leaves, and low valley mist.',
+    boundsX: 7.5,
+    ambientColor: 0x2a3548,
+    fogColor: 0x0b101b,
+    fogDensity: 0.026,
+    skyTopColor: '#050812',
+    skyBottomColor: '#162238',
+    accentHex: '#60a5fa',
+  },
+  hell: {
+    id: 'hell',
+    name: "HELL'S KINGDOM",
+    subtitle: 'The Obsidian Caldera',
+    description: 'Jagged volcanic bridge suspended above rivers of molten lava, rising embers, scorched monoliths, and sulfurous crimson glow.',
+    boundsX: 7.5,
+    ambientColor: 0x451a12,
+    fogColor: 0x1a0705,
+    fogDensity: 0.024,
+    skyTopColor: '#0d0202',
+    skyBottomColor: '#450d06',
+    accentHex: '#f97316',
+  },
+  cyber: {
+    id: 'cyber',
+    name: 'CYBER CITY',
+    subtitle: 'Sector 9 Rooftop Helipad',
+    description: 'Rain-slicked futuristic skydeck reflecting holographic neon monoliths, drenched in midnight downpour with aerial traffic lanes.',
+    boundsX: 7.5,
+    ambientColor: 0x1d1b38,
+    fogColor: 0x090814,
+    fogDensity: 0.022,
+    skyTopColor: '#04040c',
+    skyBottomColor: '#1a1036',
+    accentHex: '#e879f9',
+  },
+  frozen: {
+    id: 'frozen',
+    name: 'FROZEN REALM',
+    subtitle: 'Citadel of Eternal Rime',
+    description: 'Glacial ruins perched amid jagged alpine peaks, swept by falling snow, crystalline ice spires, and sub-zero mist.',
+    boundsX: 7.5,
+    ambientColor: 0x3b536b,
+    fogColor: 0x0e1926,
+    fogDensity: 0.025,
+    skyTopColor: '#07111e',
+    skyBottomColor: '#1f3b57',
+    accentHex: '#38bdf8',
+  },
+};
+
+export const ARENA_LIST: ArenaConfig[] = [
+  ARENAS.temple,
+  ARENAS.hell,
+  ARENAS.cyber,
+  ARENAS.frozen,
+];
