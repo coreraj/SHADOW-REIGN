@@ -1,4 +1,4 @@
-export type FighterId = 'frost' | 'inferno' | 'nyx' | 'titan';
+﻿export type FighterId = 'frost' | 'inferno' | 'nyx' | 'titan';
 export type ArenaId = 'temple' | 'hell' | 'cyber' | 'frozen';
 export type GameMode = 'vs_ai' | 'local_2p' | 'arcade' | 'training';
 export type AIDifficulty = 'easy' | 'normal' | 'hard' | 'expert';
@@ -50,6 +50,8 @@ export type FighterAnimState =
   | 'ultimate'
   | 'hit_light'
   | 'hit_heavy'
+  | 'hit_body'
+  | 'hit_low'
   | 'stagger'
   | 'knockdown'
   | 'getup'

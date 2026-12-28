@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 
 /**
  * Custom GLSL Cinematic Post-Processing Shader:
@@ -68,7 +68,7 @@ export const CinematicGradeShader = {
       col *= 1.0 - vig * uVignetteStrength;
 
       // Subtle film grain
-      float grain = (rand(vUv * 512.0 + fract(uTime)) - 0.5) * 0.018;
+      float grain = (rand(vUv * 512.0 + fract(uTime)) - 0.5) * 0.004;
       col += grain;
 
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);

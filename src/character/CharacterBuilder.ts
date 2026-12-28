@@ -1,4 +1,6 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
+import { FootPlacement } from './FootPlacement';
+import { BattleDamage } from './BattleDamage';
 import { FighterConfig } from '../config/types';
 import { AssetManager } from '../engine/AssetManager';
 import { BoneRigMap, buildFightingAnimationClips, extractBoneRigMap } from './ProceduralAnimations';
@@ -7,19 +9,15 @@ import { AnimationStateMachine } from './AnimationStateMachine';
 export interface BuiltCharacter {
   root: THREE.Group;
   modelRoot: THREE.Object3D;
+  facingOffset: number;
+  feet: FootPlacement;
+  damage: BattleDamage;
   rig: BoneRigMap;
   animSM: AnimationStateMachine;
   contactShadow: THREE.Mesh;
   auraLight: THREE.PointLight;
 }
 
-/**
- * Builds each original SHADOW REIGN fighter from a real rigged humanoid GLB skeleton:
- * - Applies custom procedural PBR armor/clothing materials & bump/roughness maps
- * - Applies character-specific anatomical proportions via bone/root scaling
- * - Attaches sculpted 3D armor pieces (helms, visors, pauldrons, gauntlets, elemental crests) directly to real skeleton bones
- * - Adds a ground contact shadow blob beneath the fighter
- */
 export class CharacterBuilder {
   constructor(private assets: AssetManager) {}
 
@@ -28,7 +26,7 @@ export class CharacterBuilder {
     const model = loaded.scene;
 
     // Normalize orientation: soldier.glb faces -Z by default, whereas xbot/michelle face +Z
-    const isSoldier = config.fallbackModelPath.includes('soldier');
+    const isSoldier = loaded.isFallback && config.fallbackModelPath.includes('soldier');
     if (isSoldier) {
       model.rotation.y = Math.PI;
     }
@@ -50,56 +48,63 @@ export class CharacterBuilder {
 
     // Extract canonical Mixamo humanoid bones
     const rig = extractBoneRigMap(model);
+    const damage = new BattleDamage(rig);
 
-    // Apply fighter-specific PBR armor & material styling to SkinnedMeshes
-    const armorPBR = this.assets.getProceduralPBR(
-      `fighter_${config.id}`,
-      'armor_metal',
-      '#' + config.colors.primary.toString(16).padStart(6, '0'),
-      '#' + config.colors.accent.toString(16).padStart(6, '0'),
-      3,
-      3
-    );
-
-    let meshIdx = 0;
-    model.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const mesh = obj as THREE.Mesh;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
-
-        const isVisorOrAccent =
-          /visor|eye|joint|surface|mesh\.001/i.test(mesh.name) || meshIdx === 1;
-        meshIdx++;
-
-        if (isVisorOrAccent) {
-          mesh.material = new THREE.MeshStandardMaterial({
-            color: config.colors.secondary,
-            emissive: config.colors.emissive,
-            emissiveIntensity: config.id === 'titan' ? 0.5 : 0.85,
-            metalness: 0.85,
-            roughness: 0.22,
-          });
-        } else {
-          mesh.material = new THREE.MeshStandardMaterial({
-            color: config.colors.primary,
-            map: armorPBR.map,
-            bumpMap: armorPBR.bumpMap,
-            bumpScale: 0.025,
-            roughnessMap: armorPBR.roughnessMap,
-            metalness: config.id === 'titan' ? 0.55 : config.id === 'nyx' ? 0.45 : 0.78,
-            roughness: config.id === 'titan' ? 0.62 : 0.34,
-          });
+    model.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      node.castShadow = true;
+      node.receiveShadow = true;
+      node.frustumCulled = false;
+      node.userData.sharedGeometry = true;
+      const prepare = (source: THREE.Material) => {
+        const material = source.clone();
+        if (!(material instanceof THREE.MeshStandardMaterial)) return material;
+        damage.attach(material);
+        if (!loaded.isFallback) return material;
+        if (config.id === 'frost') {
+          const joint = material.name.includes('Joints');
+          material.color.setHex(joint ? 0x252a2d : 0x536370);
+          material.metalness = joint ? 0.38 : 0.14;
+          material.roughness = joint ? 0.46 : 0.6;
+        } else if (isSoldier) {
+          material.color.multiplyScalar(0.56);
+          material.roughness = Math.max(material.roughness, 0.55);
+          material.metalness = Math.min(material.metalness, 0.32);
+          material.emissiveIntensity *= 0.4;
         }
-      }
+        return material;
+      };
+      node.material = Array.isArray(node.material) ? node.material.map(prepare) : prepare(node.material);
     });
 
-    // Attach bone-parented sculpted armor & silhouette-defining gear
-    this.attachFighterGear(config, rig);
-
-    // Build all 29 skeletal fighting animations targeting this fighter's real bones
     const clips = buildFightingAnimationClips(rig);
+    if (loaded.isFallback) {
+      // Bend each phalanx toward the palm in the rig's own bind frame.
+      const fingers: THREE.QuaternionKeyframeTrack[] = [];
+      model.traverse((bone) => {
+        if (!(bone instanceof THREE.Bone)) return;
+        const match = /Hand(Index|Middle|Ring|Pinky)([123])$/i.exec(bone.name);
+        if (!match) return;
+        const sign = /RightHand/i.test(bone.name) ? 1 : -1;
+        const axis = new THREE.Vector3(0, 0, sign);
+        axis.applyQuaternion(bone.getWorldQuaternion(new THREE.Quaternion()).invert());
+        const rotation = new THREE.Quaternion().setFromAxisAngle(axis, [0, 1.05, 1.28, 0.94][Number(match[2])]);
+        const curled = bone.quaternion.clone().multiply(rotation);
+        fingers.push(new THREE.QuaternionKeyframeTrack(bone.name + '.quaternion', [0], curled.toArray()));
+      });
+      for (const clip of Object.values(clips)) {
+        if (clip.name !== 'victory' && clip.name !== 'ko' && clip.name !== 'knockdown') {
+          clip.tracks.push(...fingers);
+        }
+      }
+    }
+    // Authored, in-place clips on the same skeleton take precedence over the fallback poses.
+    if (!loaded.isFallback) {
+      for (const clip of loaded.animations) {
+        const state = clip.name.toLowerCase() as keyof typeof clips;
+        if (Object.hasOwn(clips, state) && clip.duration > 0) clips[state] = clip;
+      }
+    }
     const animSM = new AnimationStateMachine(model, clips);
 
     // Root container
@@ -128,6 +133,7 @@ export class CharacterBuilder {
         depthWrite: false,
       })
     );
+    contactShadow.material.userData.ownedMap = true;
     contactShadow.rotation.x = -Math.PI / 2;
     contactShadow.position.y = 0.015;
     root.add(contactShadow);
@@ -140,6 +146,9 @@ export class CharacterBuilder {
     return {
       root,
       modelRoot: model,
+      facingOffset: isSoldier ? Math.PI : 0,
+      feet: new FootPlacement(model, rig),
+      damage,
       rig,
       animSM,
       contactShadow,
@@ -147,116 +156,4 @@ export class CharacterBuilder {
     };
   }
 
-  /**
-   * Attaches sculpted 3D armor pieces (pauldrons, helmets/crowns, gauntlets, elemental cores)
-   * directly to the humanoid skeleton bones so they move naturally with every animation.
-   */
-  private attachFighterGear(config: FighterConfig, rig: BoneRigMap): void {
-    // Detect bone-space unit scale (Mixamo GLBs often have bone space in cm ~100x)
-    const unitScale = rig.hipsRestPos.y > 10 ? 100 : 1;
-
-    const armorMat = new THREE.MeshStandardMaterial({
-      color: config.colors.secondary,
-      metalness: config.id === 'titan' ? 0.5 : 0.86,
-      roughness: config.id === 'titan' ? 0.58 : 0.26,
-    });
-
-    const glowMat = new THREE.MeshStandardMaterial({
-      color: config.colors.accent,
-      emissive: config.colors.emissive,
-      emissiveIntensity: 1.5,
-      metalness: 0.4,
-      roughness: 0.2,
-    });
-
-    const addScaled = (bone: THREE.Bone | undefined, mesh: THREE.Object3D, px: number, py: number, pz: number) => {
-      if (!bone) return;
-      mesh.position.set(px * unitScale, py * unitScale, pz * unitScale);
-      mesh.scale.multiplyScalar(unitScale);
-      mesh.traverse((c) => {
-        if ((c as THREE.Mesh).isMesh) {
-          c.castShadow = true;
-        }
-      });
-      bone.add(mesh);
-    };
-
-    // Sculpted Armored Pauldrons (Shoulders)
-    const pauldronGeo =
-      config.id === 'titan'
-        ? new THREE.DodecahedronGeometry(0.16, 0)
-        : new THREE.SphereGeometry(0.115, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.65);
-
-    const leftPauldron = new THREE.Mesh(pauldronGeo, armorMat);
-    leftPauldron.rotation.z = 0.4;
-    addScaled(rig.bones.leftArm, leftPauldron, 0.0, 0.03, 0.0);
-
-    const rightPauldron = new THREE.Mesh(pauldronGeo, armorMat);
-    rightPauldron.rotation.z = -0.4;
-    addScaled(rig.bones.rightArm, rightPauldron, 0.0, 0.03, 0.0);
-
-    // Elemental Forearm Gauntlets / Bracers
-    const gauntletGeo = new THREE.CylinderGeometry(0.055, 0.068, 0.22, 8);
-    const leftGauntlet = new THREE.Mesh(gauntletGeo, armorMat);
-    const rightGauntlet = new THREE.Mesh(gauntletGeo, armorMat);
-
-    // Glowing elemental knuckle/forearm trim
-    const trimGeo = new THREE.TorusGeometry(0.062, 0.012, 8, 16);
-    const trimL = new THREE.Mesh(trimGeo, glowMat);
-    trimL.rotation.x = Math.PI / 2;
-    trimL.position.y = 0.08;
-    leftGauntlet.add(trimL);
-
-    const trimR = new THREE.Mesh(trimGeo, glowMat);
-    trimR.rotation.x = Math.PI / 2;
-    trimR.position.y = 0.08;
-    rightGauntlet.add(trimR);
-
-    addScaled(rig.bones.leftForeArm, leftGauntlet, 0, 0.14, 0);
-    addScaled(rig.bones.rightForeArm, rightGauntlet, 0, 0.14, 0);
-
-    // Chest Emblem / Armor Core
-    const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), glowMat);
-    chestCore.scale.set(1.1, 1.3, 0.45);
-    addScaled(rig.bones.spine2, chestCore, 0, 0.1, 0.13);
-
-    // Character-specific headgear / silhouette signature
-    if (config.id === 'frost') {
-      // Ice Assassin Facemask & Crystalline Visor Crest
-      const mask = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.14, 6), armorMat);
-      mask.rotation.x = Math.PI / 2;
-      addScaled(rig.bones.head, mask, 0, 0.03, 0.09);
-
-      const iceBlade = new THREE.Mesh(new THREE.OctahedronGeometry(0.06, 0), glowMat);
-      iceBlade.scale.set(0.4, 2.2, 0.4);
-      addScaled(rig.bones.rightForeArm, iceBlade, 0, 0.24, 0.05);
-    } else if (config.id === 'inferno') {
-      // War-Helm Horns & Magma Crest
-      const hornGeo = new THREE.ConeGeometry(0.032, 0.22, 6);
-      const hornL = new THREE.Mesh(hornGeo, glowMat);
-      hornL.rotation.set(0.3, 0, 0.65);
-      addScaled(rig.bones.head, hornL, -0.09, 0.17, 0.02);
-
-      const hornR = new THREE.Mesh(hornGeo, glowMat);
-      hornR.rotation.set(0.3, 0, -0.65);
-      addScaled(rig.bones.head, hornR, 0.09, 0.17, 0.02);
-    } else if (config.id === 'nyx') {
-      // Shadow Queen Tiara / Diadem & Twin Void Blades
-      const crown = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.014, 8, 16, Math.PI * 1.4), glowMat);
-      crown.rotation.set(Math.PI / 2 - 0.25, 0, -0.6);
-      addScaled(rig.bones.head, crown, 0, 0.14, 0.02);
-
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.15, 4), glowMat);
-      addScaled(rig.bones.head, spire, 0, 0.2, 0.08);
-    } else if (config.id === 'titan') {
-      // Heavy Basalt Collar & Monolith Back-Plate
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.045, 6, 10), armorMat);
-      collar.rotation.x = Math.PI / 2;
-      addScaled(rig.bones.spine2, collar, 0, 0.18, 0);
-
-      const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), glowMat);
-      crest.scale.set(0.9, 1.4, 0.5);
-      addScaled(rig.bones.spine2, crest, 0, 0.14, -0.15);
-    }
-  }
 }

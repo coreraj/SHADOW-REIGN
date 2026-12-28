@@ -1,13 +1,15 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { CombatSystem } from '../src/combat/CombatSystem';
+import { AnimationStateMachine } from '../src/character/AnimationStateMachine';
+import { buildFightingAnimationClips, extractBoneRigMap } from '../src/character/ProceduralAnimations';
 import { FIGHTERS, FIGHTER_LIST } from '../src/config/fighters';
 import { ARENAS, ARENA_LIST } from '../src/config/arenas';
 import { DEFAULT_P1_CONTROLS, DEFAULT_P2_CONTROLS, formatKeyCode, SettingsManager } from '../src/config/settings';
 import { AIController } from '../src/ai/AIController';
 import { AIDifficulty } from '../src/config/types';
 
-describe('SHADOW REIGN — Core Combat & Config Integrity', () => {
+describe('SHADOW REIGN â€” Core Combat & Config Integrity', () => {
   const combat = new CombatSystem();
 
   it('defines all 4 original fighters with complete move sets and frame data', () => {
@@ -44,6 +46,30 @@ describe('SHADOW REIGN — Core Combat & Config Integrity', () => {
     expect(
       combat.checkSphereVsCapsuleHurtbox(new THREE.Vector3(1.0, 3.5, 0), 0.4, hurtCenter, 0.44, 0.86)
     ).toBe(false);
+  });
+
+  it('rejects strikes outside the capsule depth and above its top cap', () => {
+    const center = new THREE.Vector3(0, 0.9, 0);
+    expect(combat.checkSphereVsCapsuleHurtbox(new THREE.Vector3(0, 0.9, 0.5), 0.14, center, 0.29, 0.9)).toBe(false);
+    expect(combat.checkSphereVsCapsuleHurtbox(new THREE.Vector3(0, 2, 0), 0.14, center, 0.29, 0.9)).toBe(false);
+  });
+
+  it('samples the punch contact pose at startup even when move timings change', () => {
+    const root = new THREE.Group();
+    const arm = new THREE.Bone();
+    arm.name = 'RightArm';
+    root.add(arm);
+    const clips = buildFightingAnimationClips(extractBoneRigMap(root));
+    const machine = new AnimationStateMachine(root, clips);
+    const track = clips.punch_light.tracks.find(t => t.name === 'RightArm.quaternion')!;
+    const peak = new THREE.Quaternion().fromArray(track.values, 4);
+    for (const startup of [5, 11]) {
+      machine.play('punch_light', 0, true);
+      machine.setAttackFrame(startup, startup, 28);
+      machine.update(1 / 60);
+      expect(arm.quaternion.angleTo(peak)).toBeLessThan(0.001);
+    }
+    machine.dispose();
   });
 
   it('applies combo proration, counter-hit bonus, and anti-spam scaling', () => {

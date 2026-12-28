@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -64,14 +64,15 @@ export class RenderPipeline {
 
     // Post-processing composer
     this.composer = new EffectComposer(this.renderer);
+
     this.renderPass = new RenderPass(this.scene, camera);
     this.composer.addPass(this.renderPass);
 
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.32, // restrained cinematic bloom (never cheap excessive glow)
+      0.14,
       0.55,
-      0.78
+      1.05
     );
     this.composer.addPass(this.bloomPass);
 
@@ -87,6 +88,13 @@ export class RenderPipeline {
 
   public applySettings(settings: GameSettings): void {
     this.usePostProcessing = settings.postProcessing;
+    const samples = settings.graphicsPreset === 'ultra' ? 2 : 0;
+    for (const target of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (target.samples === samples) continue;
+      target.samples = samples;
+      target.dispose();
+    }
+    this.bloomPass.enabled = settings.graphicsPreset !== 'medium';
     this.renderScale = Math.max(0.5, Math.min(1.0, settings.renderScale));
 
     this.renderer.shadowMap.enabled = settings.shadowQuality !== 'off';
@@ -120,9 +128,9 @@ export class RenderPipeline {
   }
 
   public triggerImpactFX(chromatic = 0.5, flashColor = 0xffffff, flashAlpha = 0.16): void {
-    this.chromaticStrength = Math.max(this.chromaticStrength, chromatic);
+    this.chromaticStrength = chromatic;
     this.gradePass.uniforms.uFlashColor.value.setHex(flashColor);
-    this.flashIntensity = Math.max(this.flashIntensity, flashAlpha);
+    this.flashIntensity = flashAlpha;
   }
 
   public setDesaturation(target: number): void {

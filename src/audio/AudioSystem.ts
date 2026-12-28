@@ -1,4 +1,4 @@
-import { Howl, Howler } from 'howler';
+﻿import { Howl, Howler } from 'howler';
 import { ArenaId, FighterConfig, GameSettings } from '../config/types';
 
 export type SFXKey =
@@ -355,10 +355,12 @@ export class AudioSystem {
     }
   }
 
-  public play(key: SFXKey): void {
+  public play(key: SFXKey, x = 0, pitch = 1): void {
     const howl = this.sfx.get(key);
     if (!howl) return;
-    howl.play();
+    const id = howl.play();
+    howl.stereo(Math.max(-0.75, Math.min(0.75, x / 8)), id);
+    howl.rate(pitch * (0.94 + Math.random() * 0.12), id);
   }
 
   public playElementalSpecial(element: FighterConfig['element']): void {

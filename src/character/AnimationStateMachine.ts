@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { FighterAnimState } from '../config/types';
 
 const LOOPING_STATES = new Set<FighterAnimState>([
@@ -12,7 +12,6 @@ const LOOPING_STATES = new Set<FighterAnimState>([
   'stagger',
 ]);
 
-const CLAMP_STATES = new Set<FighterAnimState>(['ko', 'knockdown', 'victory']);
 
 /**
  * Smooth skeletal Animation State Machine built on Three.js AnimationMixer.
@@ -39,7 +38,7 @@ export class AnimationStateMachine {
         action.setLoop(THREE.LoopRepeat, Infinity);
       } else {
         action.setLoop(THREE.LoopOnce, 1);
-        action.clampWhenFinished = CLAMP_STATES.has(state);
+        action.clampWhenFinished = true;
       }
       this.actions.set(state, action);
     }
@@ -81,7 +80,7 @@ export class AnimationStateMachine {
 
     if (this.currentAction && this.currentAction !== nextAction) {
       nextAction.play();
-      this.currentAction.crossFadeTo(nextAction, fadeDuration, true);
+      this.currentAction.crossFadeTo(nextAction, fadeDuration, false);
     } else {
       nextAction.play();
     }
@@ -90,7 +89,25 @@ export class AnimationStateMachine {
     this.currentState = nextState;
   }
 
-  public update(dt: number): void {
+  public setAttackFrame(frame: number, startup: number, total: number): void {
+    const action = this.currentAction;
+    if (!action) return;
+    const contact: Partial<Record<FighterAnimState, number>> = {
+      punch_light: 0.25, punch_heavy: 0.46, kick_light: 0.3, kick_heavy: 0.42,
+      uppercut: 0.39, sweep: 0.29, air_attack: 0.27,
+    };
+    const peak = contact[this.currentState] ?? startup / total;
+    const phase = frame < startup
+      ? peak * frame / startup
+      : peak + (1 - peak) * (frame - startup) / (total - startup);
+    action.time = phase * action.getClip().duration;
+    action.setEffectiveTimeScale(0);
+  }
+
+  public update(dt: number, speed = 0): void {
+    if (this.currentState === 'walk_forward' || this.currentState === 'walk_backward') {
+      this.currentAction?.setEffectiveTimeScale(THREE.MathUtils.clamp(speed / 3.6, 0.5, 1.5));
+    }
     this.mixer.update(dt);
   }
 

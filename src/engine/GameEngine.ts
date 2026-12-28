@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { AIController } from '../ai/AIController';
 import { ArenaSystem } from '../arena/ArenaSystem';
 import { AudioSystem } from '../audio/AudioSystem';
@@ -106,6 +106,7 @@ export class GameEngine {
       this.renderPipeline.applySettings(s);
       this.arenaSystem.updateShadowQuality(s.shadowQuality, this.renderPipeline.getShadowMapSize(s.shadowQuality));
       this.vfx.setBloodIntensity(s.bloodIntensity);
+      if (s.bloodIntensity === 'off') this.fighters?.forEach(f => f.character.damage.reset());
       this.audio.applySettings(s);
       this.ai.setDifficulty(s.difficulty);
     });
@@ -201,6 +202,7 @@ export class GameEngine {
 
     const built = await this.characterBuilder.build(FIGHTERS[fighterId]);
     if (this.screen !== 'character_select' || this.previewFighterId !== fighterId) {
+      built.animSM.dispose();
       this.assets.disposeObject(built.root);
       return;
     }
@@ -230,6 +232,7 @@ export class GameEngine {
     this.slowMoTimer = 0;
     this.timeScale = 1.0;
     this.renderPipeline.setDesaturation(0);
+    this.accumulator = 0;
 
     // Setup Arcade ladder if starting fresh Arcade run
     if (this.gameMode === 'arcade' && resetArcade) {
@@ -291,7 +294,7 @@ export class GameEngine {
 
   private bindFighterCallbacks(fighter: FighterController): void {
     fighter.onFootstep = () => {
-      this.audio.play('footstep');
+      this.audio.play('footstep', fighter.body.x);
       this.vfx.spawnDust(fighter.getWorldPosition(), 5);
     };
     fighter.onWhoosh = (heavy) => {
@@ -400,12 +403,13 @@ export class GameEngine {
   private loop = (now: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
 
-    const rawDt = Math.min(0.05, (now - this.lastTime) / 1000);
+    const frameTime = (now - this.lastTime) / 1000;
+    const rawDt = Math.min(0.05, frameTime);
     this.lastTime = now;
     this.elapsed += rawDt;
 
     if (this.isPaused) {
-      this.renderPipeline.render(this.cameraSystem.camera, rawDt, this.elapsed);
+      this.renderPipeline.render(this.cameraSystem.camera, frameTime, this.elapsed);
       return;
     }
 
@@ -413,6 +417,7 @@ export class GameEngine {
     if (this.screen === 'character_select' && this.previewCharacter) {
       this.previewCharacter.root.rotation.y = Math.sin(this.elapsed * 0.7) * 0.55;
       this.previewCharacter.animSM.update(rawDt);
+      this.previewCharacter.feet.update(true, false);
     }
 
     // Slow-motion timer decay
@@ -428,7 +433,7 @@ export class GameEngine {
     if (this.hitStopTimer > 0) {
       this.hitStopTimer -= rawDt;
       this.vfx.update(rawDt * 0.25);
-      this.renderPipeline.render(this.cameraSystem.camera, rawDt, this.elapsed);
+      this.renderPipeline.render(this.cameraSystem.camera, frameTime, this.elapsed);
       return;
     }
 
@@ -443,11 +448,13 @@ export class GameEngine {
         this.stepSimulation(this.fixedDt);
         this.accumulator -= this.fixedDt;
         steps++;
+        if (this.hitStopTimer > 0) {
+          this.accumulator = 0;
+          break;
+        }
       }
 
       const [f1, f2] = this.fighters;
-      f1.updateAnimation(scaledDt);
-      f2.updateAnimation(scaledDt);
 
       const arenaCfg = ARENAS[this.selectedArena];
       this.cameraSystem.update(
@@ -469,7 +476,7 @@ export class GameEngine {
       );
     }
 
-    this.renderPipeline.render(this.cameraSystem.camera, rawDt, this.elapsed);
+    this.renderPipeline.render(this.cameraSystem.camera, frameTime, this.elapsed);
   };
 
   private stepSimulation(dt: number): void {
@@ -501,7 +508,14 @@ export class GameEngine {
           // Time over: fighter with higher HP percentage wins round
           const p1Pct = f1.health / f1.maxHealth;
           const p2Pct = f2.health / f2.maxHealth;
-          this.handleRoundWin(p1Pct >= p2Pct ? 0 : 1, false);
+          if (p1Pct === p2Pct) {
+            this.matchPhase = 'round_end';
+            this.phaseTimer = 2.4;
+            this.bannerText = 'DRAW';
+            this.bannerSubtext = '';
+          } else {
+            this.handleRoundWin(p1Pct > p2Pct ? 0 : 1, false);
+          }
         }
       } else {
         // Training mode auto-regeneration when idle
@@ -544,11 +558,10 @@ export class GameEngine {
         this.finisherImpactTriggered = true;
         const hitPos = loser.getWorldPosition().clone().add(new THREE.Vector3(0, 1.15, 0));
         this.vfx.spawnBloodBurst(hitPos, winner.facing, true);
-        this.vfx.spawnBloodBurst(hitPos, winner.facing, true);
         this.vfx.spawnElementalBurst(hitPos, winner.config.element, 55);
         this.vfx.spawnShockwave(hitPos, winner.config.colors.emissive, 7.5, true);
         this.cameraSystem.addShake(0.75);
-        this.renderPipeline.triggerImpactFX(0.95, winner.config.colors.emissive, 0.35);
+        this.renderPipeline.triggerImpactFX(0.12, winner.config.colors.emissive, 0.08);
         this.audio.play('ko_boom');
         this.audio.playElementalSpecial(winner.config.element);
 
@@ -601,17 +614,19 @@ export class GameEngine {
     }
 
     this.physics.step(dt);
+    f1.updateAnimation(dt);
+    f2.updateAnimation(dt);
 
     // Evaluate melee hits & projectiles during fighting phase
     if (this.matchPhase === 'fighting') {
       const h1 = this.combat.evaluateMeleeHit(f1, f2);
       if (h1) this.handleHitEvent(h1);
 
-      const h2 = this.combat.evaluateMeleeHit(f2, f1);
+      const h2 = this.matchPhase === 'fighting' ? this.combat.evaluateMeleeHit(f2, f1) : null;
       if (h2) this.handleHitEvent(h2);
 
       const arenaCfg = ARENAS[this.selectedArena];
-      this.combat.updateProjectiles(
+      if (this.matchPhase === 'fighting') this.combat.updateProjectiles(
         dt,
         this.fighters,
         arenaCfg.boundsX,
@@ -634,7 +649,7 @@ export class GameEngine {
       attacker.config.element,
       36
     );
-    this.renderPipeline.triggerImpactFX(0.65, attacker.config.colors.emissive, 0.25);
+    this.renderPipeline.triggerImpactFX(0.1, attacker.config.colors.emissive, 0.055);
     this.cameraSystem.setMode('ultimate', attacker.getWorldPosition(), attacker.facing);
     this.slowMoTimer = 0.45;
     this.timeScale = 0.45;
@@ -654,31 +669,35 @@ export class GameEngine {
         this.cameraSystem.addShake(0.35);
         this.hitStopTimer = 0.12;
       } else {
-        this.audio.play('block');
-        this.cameraSystem.addShake(0.08);
-        this.hitStopTimer = 0.04;
+        this.audio.play('block', ev.position.x);
+        this.cameraSystem.addShake(0.025);
+        this.hitStopTimer = 2 / 60;
       }
       return;
     }
 
     // Clean hit VFX & Audio
     const isHeavy = ev.move.isHeavyBlood || ev.move.damage >= 85 || ev.counterHit;
-    this.vfx.spawnImpactSparks(ev.position, ev.directionX, false);
+    if (isHeavy) this.vfx.spawnImpactSparks(ev.position, ev.directionX, false);
     this.vfx.spawnBloodBurst(ev.position, ev.directionX, Boolean(isHeavy));
+    if (this.settings.get().bloodIntensity !== 'off') {
+      ev.defender.character.damage.add(ev.position, isHeavy ? 0.82 : 0.48);
+    }
 
     if (ev.move.id === 'special' || ev.move.id === 'ultimate') {
       this.vfx.spawnElementalBurst(ev.position, ev.attacker.config.element, 28);
     }
 
-    this.audio.play(isHeavy ? 'hit_heavy' : 'hit_light');
-    this.cameraSystem.addShake(ev.move.cameraShake);
+    const kick = ev.move.hitboxBone === 'rightFoot' || ev.move.hitboxBone === 'leftFoot';
+    this.audio.play(isHeavy ? 'hit_heavy' : 'hit_light', ev.position.x, kick ? 0.84 : 1);
+    this.cameraSystem.addShake(ev.move.cameraShake * 0.28);
     this.hitStopTimer = ev.move.hitStopFrames / 60;
 
     if (isHeavy) {
-      this.renderPipeline.triggerImpactFX(0.45, 0x991b1b, 0.14);
+      this.renderPipeline.triggerImpactFX(0.08, 0xffddbd, 0.035);
     }
 
-    if (ev.isFatal && this.gameMode !== 'training') {
+    if (ev.isFatal && this.gameMode !== 'training' && this.matchPhase === 'fighting') {
       this.handleRoundWin(ev.attacker.index, true);
     } else if (ev.isFatal && this.gameMode === 'training') {
       ev.defender.health = ev.defender.maxHealth;
@@ -755,6 +774,7 @@ export class GameEngine {
 
   private finalizeMatchVictory(winner: FighterController): void {
     this.matchPhase = 'match_end';
+    this.renderPipeline.triggerImpactFX(0, 0xffffff, 0);
     this.timeScale = 1.0;
     this.renderPipeline.setDesaturation(0);
     this.bannerText = `${winner.config.name} WINS`;

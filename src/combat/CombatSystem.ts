@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { FighterController, ProjectileInstance } from '../character/FighterController';
 import { FighterConfig, MoveFrameData } from '../config/types';
 
@@ -37,11 +37,13 @@ export class CombatSystem {
     const dx = Math.abs(hitCenter.x - hurtCenter.x);
     if (dx > hitRadius + hurtRadius + 0.15) return false;
 
-    const minY = hurtCenter.y - hurtHalfHeight;
-    const maxY = hurtCenter.y + hurtHalfHeight;
+    const segment = Math.max(0, hurtHalfHeight - hurtRadius);
+    const minY = hurtCenter.y - segment;
+    const maxY = hurtCenter.y + segment;
     const clampedY = THREE.MathUtils.clamp(hitCenter.y, minY, maxY);
     const dy = hitCenter.y - clampedY;
-    const distSq = dx * dx + dy * dy;
+    const dz = hitCenter.z - hurtCenter.z;
+    const distSq = dx * dx + dy * dy + dz * dz;
     const combinedR = hitRadius + hurtRadius;
     return distSq <= combinedR * combinedR;
   }
@@ -94,7 +96,11 @@ export class CombatSystem {
     if (!connected) return null;
 
     attacker.activeAttack.hasHit = true;
-    const contactPos = hitPos.clone().lerp(hurt.center, 0.45);
+    const contactPos = hitPos.clone();
+    const segment = Math.max(0, hurt.halfHeight - hurt.radius);
+    const axis = hurt.center.clone();
+    axis.y = THREE.MathUtils.clamp(hitPos.y, axis.y - segment, axis.y + segment);
+    contactPos.sub(axis).clampLength(0, hurt.radius).add(axis);
     return this.resolveHit(attacker, defender, move, contactPos, attacker.facing);
   }
 
@@ -201,6 +207,8 @@ export class CombatSystem {
     defender.activeAttack = null;
     defender.isBlocking = false;
     defender.dashFrames = 0;
+    defender.dodgeFrames = 0;
+    defender.isCrouching = false;
 
     // Energy gains
     attacker.energy = Math.min(100, attacker.energy + move.energyGain);
@@ -236,7 +244,9 @@ export class CombatSystem {
       defender.character.animSM.play('knockdown', 0.06, true, 0.55);
     } else {
       defender.hitStunFrames = appliedStun;
-      const anim = move.damage >= 85 || counterHit ? 'hit_heavy' : 'hit_light';
+      const height = (contactPos.y - defender.body.y) / defender.config.bodyBuild.heightScale;
+      const anim = height < 0.78 ? 'hit_low' : height < 1.32 ? 'hit_body'
+        : move.damage >= 85 || counterHit ? 'hit_heavy' : 'hit_light';
       defender.character.animSM.play(anim, 0.04, true, appliedStun / 60);
     }
 

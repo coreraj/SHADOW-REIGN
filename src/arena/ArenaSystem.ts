@@ -1,4 +1,5 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { ARENAS } from '../config/arenas';
 import { ArenaId, GameSettings } from '../config/types';
 import { AssetManager } from '../engine/AssetManager';
@@ -27,6 +28,7 @@ interface TrafficVehicle {
  */
 export class ArenaSystem {
   private scene: THREE.Scene;
+  private readonly templeMaps = new Map<string, THREE.Texture>();
   private assets: AssetManager;
   private arenaGroup: THREE.Group | null = null;
   private currentArenaId: ArenaId | null = null;
@@ -56,7 +58,7 @@ export class ArenaSystem {
     this.scene.add(group);
 
     // Base Hemisphere + Shadow-casting Key Directional Light + Rim Light
-    const hemi = new THREE.HemisphereLight(cfg.ambientColor, 0x09090d, 0.9);
+    const hemi = new THREE.HemisphereLight(cfg.ambientColor, 0x665649, 1.25);
     group.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
@@ -69,7 +71,8 @@ export class ArenaSystem {
     keyLight.shadow.camera.right = 12;
     keyLight.shadow.camera.top = 10;
     keyLight.shadow.camera.bottom = -4;
-    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.bias = -0.00012;
+    keyLight.shadow.normalBias = 0.018;
     group.add(keyLight);
     this.mainDirLight = keyLight;
 
@@ -79,12 +82,14 @@ export class ArenaSystem {
     group.add(rimLight);
 
     // Build gradient sky dome
-    this.addSkyDome(group, cfg.skyTopColor, cfg.skyBottomColor);
+    if (arenaId !== 'temple') this.addSkyDome(group, cfg.skyTopColor, cfg.skyBottomColor);
 
     switch (arenaId) {
       case 'temple':
-        keyLight.color.setHex(0xb8d4ff);
-        rimLight.color.setHex(0xff8c42);
+        keyLight.color.setHex(0xe1edff);
+        keyLight.intensity = 3.2;
+        rimLight.color.setHex(0xffbc80);
+        rimLight.intensity = 2.1;
         this.buildAbandonedTemple(group);
         break;
       case 'hell':
@@ -133,20 +138,42 @@ export class ArenaSystem {
       new THREE.SphereGeometry(72, 24, 16),
       new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false })
     );
+    sky.material.userData.ownedMap = true;
     group.add(sky);
   }
 
   private buildAbandonedTemple(group: THREE.Group): void {
-    const pbr = this.assets.getProceduralPBR('temple_floor', 'stone', '#252932', '#101218', 7, 4);
+    const skyMap = new RGBELoader().load('/assets/temple/sky.hdr');
+    this.templeMaps.set('sky', skyMap);
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(90, 64, 32),
+      new THREE.MeshBasicMaterial({ map: skyMap, side: THREE.BackSide, fog: false, color: 0x748ca8 })
+    );
+    sky.rotation.y = 1.3;
+    group.add(sky);
+    const texture = (name: string) => {
+      const cached = this.templeMaps.get(name);
+      if (cached) return cached;
+      const map = new THREE.TextureLoader().load('/assets/temple/' + name + '.jpg');
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      map.repeat.set(5, 3);
+      map.anisotropy = 8;
+      if (name === 'diff') map.colorSpace = THREE.SRGBColorSpace;
+      this.templeMaps.set(name, map);
+      return map;
+    };
+    const pbr = { map: texture('diff'), normalMap: texture('nor_gl'), roughnessMap: texture('arm') };
     const floor = new THREE.Mesh(
       new THREE.BoxGeometry(24, 1, 14),
       new THREE.MeshStandardMaterial({
         map: pbr.map,
-        bumpMap: pbr.bumpMap,
-        bumpScale: 0.04,
+        color: 0x868991,
+        normalMap: pbr.normalMap,
+        normalScale: new THREE.Vector2(0.75, 0.75),
         roughnessMap: pbr.roughnessMap,
+        aoMap: pbr.roughnessMap,
         roughness: 0.85,
-        metalness: 0.1,
+        metalness: 0,
       })
     );
     floor.position.set(0, -0.5, 0);
@@ -155,15 +182,16 @@ export class ArenaSystem {
 
     // Ancient stone pillars & ruined torii archway in background
     const stoneMat = new THREE.MeshStandardMaterial({
-      color: 0x2c303a,
+      color: 0x586574,
       map: pbr.map,
+      normalMap: pbr.normalMap,
       roughness: 0.9,
       metalness: 0.05,
     });
     const pillarPositions = [-9.5, -5.5, 5.5, 9.5];
     for (const px of pillarPositions) {
       const h = px === -5.5 || px === 5.5 ? 6.5 : 4.6;
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.58, h, 10), stoneMat);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.58, h, 24), stoneMat);
       col.position.set(px, h * 0.5, -5.2);
       col.castShadow = true;
       col.receiveShadow = true;
@@ -172,6 +200,55 @@ export class ArenaSystem {
       const base = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 1.5), stoneMat);
       base.position.set(px, 0.25, -5.2);
       group.add(base);
+      for (const [y, radius, height] of [[0.55, 0.71, 0.12], [0.71, 0.63, 0.18], [h - 0.38, 0.54, 0.18], [h - 0.16, 0.64, 0.22]]) {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, height, 24), stoneMat);
+        band.position.set(px, y, -5.2);
+        band.receiveShadow = true;
+        group.add(band);
+      }
+    }
+
+    // The approach recedes behind the fighting platform.
+    for (let i = 0; i < 7; i++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.26, 0.58), stoneMat);
+      step.position.set(0, 0.12 + i * 0.22, -6.9 - i * 0.55);
+      step.receiveShadow = true;
+      group.add(step);
+    }
+    for (const side of [-1, 1]) {
+      const parapet = new THREE.Mesh(new THREE.BoxGeometry(8, 1.1, 0.5), stoneMat);
+      parapet.position.set(side * 8.3, 0.55, -6.6);
+      group.add(parapet);
+      const cloth = new THREE.ShaderMaterial({
+        uniforms: { uTime: { value: 0 }, uSide: { value: side } },
+        side: THREE.DoubleSide,
+        vertexShader: `
+          uniform float uTime, uSide;
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            vec3 p = position;
+            float wind = sin(uv.y*7. + uv.x*3. + uTime*1.4 + uSide);
+            p.z += (1.-uv.y) * (.14 + .17*wind);
+            p.x += (1.-uv.y) * (.12 + .08*wind);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.);
+          }`,
+        fragmentShader: `
+          varying vec2 vUv;
+          void main() {
+            vec2 p = vUv;
+            if (p.y < abs(p.x-.5)*.27) discard;
+            float edge = min(p.x,1.-p.x);
+            float stripe = step(.05,edge)*step(edge,.075);
+            float fold = .64 + .18*sin(p.x*38. + p.y*2.);
+            vec3 color = mix(vec3(.17,.018,.012),vec3(.44,.24,.07),stripe);
+            gl_FragColor = vec4(color*fold,1.);
+          }`,
+      });
+      this.shaderMaterials.push(cloth);
+      const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 4.2, 14, 32), cloth);
+      flag.position.set(side * 3.85, 4.18, -5.7);
+      group.add(flag);
     }
 
     // Center temple lintel beam
@@ -186,7 +263,38 @@ export class ArenaSystem {
 
     // Burning iron braziers with flickering fire lights
     const ironMat = new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.8, roughness: 0.4 });
-    const flameMat = new THREE.MeshBasicMaterial({ color: 0xff7b1a });
+    const flameMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+        }`,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform float uTime;
+        float hash(vec2 p) { return fract(sin(dot(p, vec2(31.7, 57.2))) * 45321.); }
+        float noise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          f = f*f*(3.-2.*f);
+          return mix(mix(hash(i), hash(i+vec2(1,0)), f.x),
+                     mix(hash(i+vec2(0,1)), hash(i+1.), f.x), f.y);
+        }
+        void main() {
+          vec2 p = vUv;
+          float n = noise(p*vec2(6.,4.)-vec2(0.,uTime*4.));
+          n += .4*noise(p*vec2(13.,10.)-vec2(0.,uTime*7.));
+          float x = abs(p.x-.5 + (n-.7)*p.y*.45);
+          float heat = 1.1 - p.y*1.35 - x*2.4 + (n-.6)*.65;
+          float alpha = smoothstep(-.05,.18,heat) * smoothstep(0.,.1,p.y) * (1.-smoothstep(.27,.5,x));
+          vec3 color = mix(vec3(.8,.045,.005),vec3(3.,1.35,.24),smoothstep(.08,.65,heat));
+          gl_FragColor = vec4(color,alpha);
+        }`,
+    });
+    this.shaderMaterials.push(flameMat);
     for (const bx of [-6.8, -2.8, 2.8, 6.8]) {
       const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.2, 1.25, 8), ironMat);
       stand.position.set(bx, 0.625, -3.4);
@@ -197,8 +305,8 @@ export class ArenaSystem {
       bowl.position.set(bx, 1.32, -3.4);
       group.add(bowl);
 
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.85, 6), flameMat);
-      flame.position.set(bx, 1.8, -3.4);
+      const flame = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 1.22), flameMat);
+      flame.position.set(bx, 2.04, -3.4);
       group.add(flame);
 
       const pt = new THREE.PointLight(0xff7722, 5.2, 11);
@@ -207,19 +315,11 @@ export class ArenaSystem {
       this.flickerLights.push({ light: pt, base: 5.2, phase: bx * 1.7 });
     }
 
-    // Luminous Full Moon
-    const moon = new THREE.Mesh(
-      new THREE.SphereGeometry(3.2, 24, 16),
-      new THREE.MeshBasicMaterial({ color: 0xdbeafe, fog: false })
-    );
-    moon.position.set(0, 12, -34);
-    group.add(moon);
-
     // Volumetric ground mist
     this.addMistPlane(group, 0x3b4d6b, 0.26);
 
     // Falling autumn leaves
-    this.addAmbientParticles(group, 150, 0xb45309, 0.14, { x: 14, yMin: 0.1, yMax: 9, zMin: -6, zMax: 4 }, -0.85, true);
+    this.addAmbientParticles(group, 90, 0xd3a170, 0.027, { x: 14, yMin: 0.1, yMax: 9, zMin: -6, zMax: 4 }, -0.85, true);
   }
 
   private buildHellsKingdom(group: THREE.Group): void {
@@ -459,6 +559,12 @@ export class ArenaSystem {
       opacity: 0.78,
       depthWrite: false,
     });
+    mat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <alphatest_fragment>', `
+        diffuseColor.a *= 1.0 - smoothstep(0.08, 0.5, length(gl_PointCoord - 0.5));
+        #include <alphatest_fragment>
+      `);
+    };
     const points = new THREE.Points(geo, mat);
     group.add(points);
     this.ambientParticles = { points, velocities, bounds, drift };
@@ -518,5 +624,7 @@ export class ArenaSystem {
     this.ambientParticles = null;
     this.traffic = [];
     this.mainDirLight = null;
+    for (const map of this.templeMaps.values()) map.dispose();
+    this.templeMaps.clear();
   }
 }

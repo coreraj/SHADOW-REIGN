@@ -1,4 +1,4 @@
-import { ARENA_LIST } from '../config/arenas';
+﻿import { ARENA_LIST } from '../config/arenas';
 import { FIGHTERS, FIGHTER_LIST } from '../config/fighters';
 import { formatKeyCode } from '../config/settings';
 import {
@@ -467,8 +467,14 @@ export class UIManager {
     // Round pips
     const makePips = (won: number) =>
       Array.from({ length: h.roundsToWin }, (_, i) => `<div class="round-pip ${i < won ? 'won' : ''}"></div>`).join('');
-    this.hudEls['hud-p1-rounds']!.innerHTML = makePips(h.p1Rounds);
-    this.hudEls['hud-p2-rounds']!.innerHTML = makePips(h.p2Rounds);
+    for (const [id, won] of [['hud-p1-rounds', h.p1Rounds], ['hud-p2-rounds', h.p2Rounds]] as const) {
+      const pips = this.hudEls[id]!;
+      const score = won + '/' + h.roundsToWin;
+      if (pips.dataset.score !== score) {
+        pips.innerHTML = makePips(won);
+        pips.dataset.score = score;
+      }
+    }
 
     // Combos
     const c1 = this.hudEls['hud-p1-combo']!;
@@ -748,10 +754,10 @@ export class UIManager {
 
   private renderVictoryScreen(): void {
     this.root.innerHTML = `
-      <div class="screen modal-overlay" style="background:rgba(5,5,8,0.62)">
-        <div class="modal-card" style="width:min(480px,92vw);text-align:center">
+      <div class="screen modal-overlay" style="background:linear-gradient(90deg,rgba(5,5,8,0.9),transparent);align-items:flex-start;padding-left:4vw">
+        <div class="modal-card" style="width:min(40vw,440px);text-align:center">
           <div class="game-subtitle">SUPREME VICTORY</div>
-          <div class="game-logo" style="font-size:2.8rem">${this.lastWinnerName} WINS</div>
+          <div class="game-logo" style="font-size:clamp(1.4rem,3vw,2.8rem)">${this.lastWinnerName} WINS</div>
           ${
             this.lastHasArcadeNext
               ? `<button class="btn-aaa primary" id="vic-next">Next Arcade Opponent (Stage ${this.lastArcadeStage + 1})</button>`

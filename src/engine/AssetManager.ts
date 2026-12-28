@@ -1,9 +1,10 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 export interface LoadedGLTF {
   scene: THREE.Object3D;
+  isFallback: boolean;
   animations: THREE.AnimationClip[];
 }
 
@@ -80,13 +81,14 @@ export class AssetManager {
       // Fall through to bundled rigged model
     }
 
+    const isFallback = !gltf;
     if (!gltf) {
       gltf = await this.loadGLTF(fallbackPath);
     }
 
     const clonedScene = SkeletonUtils.clone(gltf.scene);
     const clonedAnims = gltf.animations.map((clip) => clip.clone());
-    return { scene: clonedScene, animations: clonedAnims };
+    return { scene: clonedScene, animations: clonedAnims, isFallback };
   }
 
   /**
@@ -308,12 +310,16 @@ export class AssetManager {
 
   public disposeObject(obj: THREE.Object3D): void {
     obj.traverse((child) => {
-      if ((child as THREE.Mesh).isMesh) {
+      if ((child as THREE.SkinnedMesh).isSkinnedMesh) {
+        (child as THREE.SkinnedMesh).skeleton.dispose();
+      }
+      if ((child as THREE.Mesh).isMesh || (child as THREE.Points).isPoints) {
         const mesh = child as THREE.Mesh;
-        if (mesh.geometry) mesh.geometry.dispose();
+        if (mesh.geometry && !mesh.userData.sharedGeometry) mesh.geometry.dispose();
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         for (const mat of mats) {
-          if (mat) mat.dispose();
+          if (mat?.userData.ownedMap) (mat as THREE.MeshBasicMaterial).map?.dispose();
+          mat?.dispose();
         }
       }
     });
@@ -324,5 +330,18 @@ export class AssetManager {
       tex.dispose();
     }
     this.textureCache.clear();
+    for (const gltf of this.gltfCache.values()) {
+      gltf.scene.traverse((node) => {
+        if (!(node instanceof THREE.Mesh)) return;
+        const materials = Array.isArray(node.material) ? node.material : [node.material];
+        for (const material of materials) {
+          for (const value of Object.values(material)) {
+            if (value instanceof THREE.Texture) value.dispose();
+          }
+        }
+      });
+      this.disposeObject(gltf.scene);
+    }
+    this.gltfCache.clear();
   }
 }

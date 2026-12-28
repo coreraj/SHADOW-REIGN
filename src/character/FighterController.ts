@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import {
   AttackType,
   FighterConfig,
@@ -132,6 +132,7 @@ export class FighterController {
     this.comboCount = 0;
     this.comboDamage = 0;
     this.comboResetTimer = 0;
+    this.character.damage.reset();
     this.character.animSM.play('idle', 0.08, true);
     this.syncVisualTransform();
   }
@@ -326,6 +327,7 @@ export class FighterController {
 
     // Dash / Dodge (Space)
     if (input.dashPressed && this.body.grounded) {
+      this.isCrouching = false;
       const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
       if (moveDir === 0) {
         // Neutral space = quick evasive back-dodge with brief i-frames
@@ -378,10 +380,10 @@ export class FighterController {
     if (moveDir !== 0) {
       const isForward = moveDir === this.facing;
       const speed = isForward ? this.config.walkSpeed : this.config.backWalkSpeed;
-      this.body.vx = moveDir * speed;
+      this.body.vx = THREE.MathUtils.damp(this.body.vx, moveDir * speed, 22, dt);
       this.character.animSM.play(isForward ? 'walk_forward' : 'walk_backward', 0.1);
 
-      this.footstepAccum += dt;
+      this.footstepAccum += dt * speed / 3.6;
       if (this.footstepAccum >= 0.34) {
         this.footstepAccum = 0;
         this.onFootstep?.();
@@ -456,7 +458,7 @@ export class FighterController {
       teleportExecuted: false,
     };
 
-    this.character.animSM.play(move.animState, 0.05, true, totalFrames / 60);
+    this.character.animSM.play(move.animState, Math.min(0.05, move.startupFrames / 60), true, totalFrames / 60);
     this.onWhoosh?.(move.damage >= 90);
     return true;
   }
@@ -539,9 +541,16 @@ export class FighterController {
 
     if (bone) {
       bone.getWorldPosition(this.hitboxPos);
-      this.hitboxPos.x += this.facing * (move?.hitboxOffsetZ ?? 0.25);
-      this.hitboxPos.y += move?.hitboxOffsetY ?? 0;
-      this.hitboxPos.z = 0;
+      if (boneKey === 'chest') {
+        this.hitboxPos.x += this.facing * (move?.hitboxOffsetZ ?? 0);
+        this.hitboxPos.y += move?.hitboxOffsetY ?? 0;
+      } else if (boneKey === 'rightFoot' || boneKey === 'leftFoot') {
+        const toe = bone.children.find(child => /toe/i.test(child.name));
+        toe?.getWorldPosition(this.hitboxPos);
+      } else {
+        const elbow = bone.parent?.getWorldPosition(this.tempVec);
+        if (elbow) this.hitboxPos.addScaledVector(elbow.sub(this.hitboxPos).normalize(), -0.075);
+      }
       return this.hitboxPos;
     }
 
@@ -557,11 +566,11 @@ export class FighterController {
    * Returns fighter hurtbox bounds (center + half-extents) adjusting dynamically for crouching/airborne.
    */
   public getHurtbox(): { center: THREE.Vector3; radius: number; halfHeight: number } {
-    const h = this.isCrouching ? 0.56 : 0.86;
+    const h = (this.isCrouching ? 0.56 : 0.86) * this.config.bodyBuild.heightScale;
     this.hurtboxCenter.set(this.body.x, this.body.y + h, 0);
     return {
       center: this.hurtboxCenter,
-      radius: 0.44 * this.config.bodyBuild.shoulderWidth,
+      radius: 0.29 * this.config.bodyBuild.shoulderWidth,
       halfHeight: h,
     };
   }
@@ -571,7 +580,7 @@ export class FighterController {
     // Rotate fighter smoothly around Y to face +X (Math.PI/2) or -X (-Math.PI/2)
     const targetRotY = this.facing === 1 ? Math.PI * 0.5 : -Math.PI * 0.5;
     this.character.modelRoot.rotation.y =
-      (this.config.fallbackModelPath.includes('soldier') ? Math.PI : 0) + targetRotY;
+      this.character.facingOffset + targetRotY;
 
     // Keep contact shadow anchored on the ground plane even when jumping!
     this.character.contactShadow.position.y = -this.body.y + 0.015;
@@ -580,12 +589,21 @@ export class FighterController {
 
     // Elemental aura pulse (intensifies when energy is full for Ultimate!)
     const ultReady = this.energy >= 100;
-    this.character.auraLight.intensity = ultReady ? 2.2 : this.freezeTintTimer > 0 ? 1.8 : 0.85;
+    this.character.auraLight.intensity = ultReady ? 0.45 : this.freezeTintTimer > 0 ? 0.65 : 0.08;
   }
 
   public updateAnimation(dt: number): void {
-    this.character.animSM.update(dt);
+    const { animSM, feet } = this.character;
+    if (this.activeAttack) {
+      const { move, frame } = this.activeAttack;
+      animSM.setAttackFrame(frame, move.startupFrames, move.startupFrames + move.activeFrames + move.recoveryFrames);
+    }
+    animSM.update(dt, Math.abs(this.body.vx));
     this.syncVisualTransform();
+    const state = animSM.getState();
+    const walking = state === 'walk_forward' || state === 'walk_backward';
+    feet.update(this.body.grounded && !this.isKO && state !== 'knockdown' && state !== 'getup', walking);
+    this.character.damage.update();
   }
 
   public getWorldPosition(target = this.tempVec): THREE.Vector3 {

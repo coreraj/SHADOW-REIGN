@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 
 export type CameraMode = 'fight' | 'menu' | 'select' | 'intro' | 'ultimate' | 'finisher' | 'victory';
 
@@ -48,7 +48,7 @@ export class CameraSystem {
   }
 
   public addShake(amount: number): void {
-    this.shakeIntensity = Math.min(0.75, Math.max(this.shakeIntensity, amount));
+    this.shakeIntensity = Math.min(0.14, Math.max(this.shakeIntensity, amount));
   }
 
   public snapToFight(p1X: number, p2X: number): void {
@@ -92,13 +92,13 @@ export class CameraSystem {
       this.targetLookAt.set(midX, 1.18, 0);
     } else if (this.mode === 'ultimate') {
       // Dramatic low-angle close-in on the attacker unleashing their ultimate
-      const angle = this.cinematicTimer * 1.4 * this.focusFacing;
+      const angle = Math.sin(Math.min(1, this.cinematicTimer / 0.68) * Math.PI) * 0.45 * this.focusFacing;
       this.targetPos.set(
-        this.focusPoint.x + Math.sin(angle) * 2.6 + this.focusFacing * 1.1,
+        this.focusPoint.x + Math.sin(angle) * 1.7 + this.focusFacing * 0.65,
         1.35,
-        3.2 + Math.cos(angle) * 0.6
+        4.3 + Math.cos(angle) * 0.6
       );
-      this.targetLookAt.set(this.focusPoint.x + this.focusFacing * 0.4, 1.25, 0);
+      this.targetLookAt.set(this.focusPoint.x + this.focusFacing * 0.8, 1.15, 0);
     } else if (this.mode === 'finisher') {
       // Cinematic finishing move camera: dramatic sweeping arc around the execution
       const sweep = Math.min(1.6, this.cinematicTimer * 0.85);
@@ -111,20 +111,23 @@ export class CameraSystem {
     } else if (this.mode === 'victory') {
       // Hero low-angle triumph framing on the victor
       const sway = Math.sin(this.cinematicTimer * 0.5) * 0.55;
-      this.targetPos.set(this.focusPoint.x + sway, 1.42, 3.35);
-      this.targetLookAt.set(this.focusPoint.x, 1.28, 0);
+      const offset = 0.24 * this.camera.aspect * 4.15 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * 2;
+      this.targetPos.set(this.focusPoint.x - offset + sway * 0.25, 1.68, 4.15);
+      this.targetLookAt.set(this.focusPoint.x - offset, 1.23, 0);
     } else {
       // Standard 2.5D Fighting Camera
       const midX = (p1Pos.x + p2Pos.x) * 0.5;
       const maxY = Math.max(p1Pos.y, p2Pos.y);
       const dist = Math.abs(p1Pos.x - p2Pos.x);
 
-      const desiredZ = THREE.MathUtils.clamp(5.25 + dist * 0.54, 5.4, 9.2);
-      const maxCamX = Math.max(0.5, boundsX - 3.6);
+      const halfView = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+      const horizontal = (dist * 0.5 + 1.05) / (halfView * this.camera.aspect);
+      const desiredZ = Math.max(4.65 + dist * 0.24, horizontal, 4.8 + maxY * 1.55);
+      const maxCamX = boundsX;
       const clampedX = THREE.MathUtils.clamp(midX, -maxCamX, maxCamX);
 
       this.targetPos.set(clampedX, 1.92 + maxY * 0.34, desiredZ);
-      this.targetLookAt.set(clampedX, 1.12 + maxY * 0.25, 0);
+      this.targetLookAt.set(clampedX, 1.22 + maxY * 0.46, 0);
     }
 
     const smooth = this.mode === 'fight' ? 8.5 : 4.5;
@@ -136,9 +139,9 @@ export class CameraSystem {
     let sx = 0;
     let sy = 0;
     if (this.shakeIntensity > 0.001) {
-      sx = (Math.random() - 0.5) * 2 * this.shakeIntensity;
-      sy = (Math.random() - 0.5) * 2 * this.shakeIntensity;
-      this.shakeIntensity = Math.max(0, this.shakeIntensity - this.shakeDecay * dt);
+      sx = Math.sin(elapsed * 64) * this.shakeIntensity * 0.55;
+      sy = Math.sin(elapsed * 79) * this.shakeIntensity;
+      this.shakeIntensity *= Math.exp(-this.shakeDecay * 5 * dt);
     }
 
     this.camera.position.set(

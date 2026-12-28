@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { BloodIntensity, FighterConfig } from '../config/types';
 import { createShockwaveMaterial } from './Shaders';
 
@@ -50,7 +50,7 @@ export class VFXSystem {
   private readonly maxDecals = 32;
   private decals: FloorDecal[] = [];
   private decalCursor = 0;
-  private bloodDecalTexture: THREE.CanvasTexture;
+  private bloodDecalTextures: THREE.CanvasTexture[];
 
   // Shockwaves
   private shockwaves: ShockwaveRing[] = [];
@@ -102,11 +102,14 @@ export class VFXSystem {
     scene.add(this.instancedMesh);
 
     // Procedural organic blood splatter decal texture
-    this.bloodDecalTexture = this.createBloodSplatterTexture();
+    this.bloodDecalTextures = Array.from({ length: 6 }, () => this.createBloodSplatterTexture());
     const decalGeo = new THREE.PlaneGeometry(1, 1);
     for (let i = 0; i < this.maxDecals; i++) {
-      const decalMat = new THREE.MeshBasicMaterial({
-        map: this.bloodDecalTexture,
+      const decalMat = new THREE.MeshStandardMaterial({
+        map: this.bloodDecalTextures[i % this.bloodDecalTextures.length],
+        roughness: 0.32,
+        metalness: 0,
+        alphaTest: 0.04,
         transparent: true,
         opacity: 0,
         depthWrite: false,
@@ -115,6 +118,7 @@ export class VFXSystem {
       });
       const mesh = new THREE.Mesh(decalGeo, decalMat);
       mesh.rotation.x = -Math.PI / 2;
+      mesh.receiveShadow = true;
       mesh.visible = false;
       scene.add(mesh);
       this.decals.push({ mesh, age: 0, maxAge: 14, active: false });
@@ -122,45 +126,36 @@ export class VFXSystem {
   }
 
   private createBloodSplatterTexture(): THREE.CanvasTexture {
-    const size = 128;
+    const size = 512;
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
     const ctx = canvas.getContext('2d')!;
-
-    // Central dark crimson pool
-    const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 42);
-    grad.addColorStop(0, 'rgba(95, 4, 8, 0.92)');
-    grad.addColorStop(0.55, 'rgba(130, 8, 12, 0.72)');
-    grad.addColorStop(1, 'rgba(70, 2, 4, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(64, 64, 44, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Directional splatter droplets
-    let seed = 42;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-    ctx.fillStyle = 'rgba(115, 6, 10, 0.85)';
-    for (let i = 0; i < 24; i++) {
-      const ang = rand() * Math.PI * 2;
-      const dist = 16 + rand() * 40;
-      const r = 2 + rand() * 7;
+    ctx.translate(size / 2, size / 2);
+    ctx.fillStyle = '#490e10';
+    const stain = (x: number, y: number, radius: number, stretch: number, angle: number) => {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.scale(stretch, 1);
       ctx.beginPath();
-      ctx.ellipse(
-        64 + Math.cos(ang) * dist,
-        64 + Math.sin(ang) * dist,
-        r * 1.4,
-        r * 0.8,
-        ang,
-        0,
-        Math.PI * 2
-      );
+      const points = Math.max(12, Math.round(radius * 1.5));
+      const phase = Math.random() * 6;
+      for (let i = 0; i < points; i++) {
+        const a = i * Math.PI * 2 / points;
+        const r = radius * (0.82 + 0.12 * Math.sin(5 * a + phase) + Math.random() * 0.24);
+        ctx.lineTo(r * Math.cos(a), r * Math.sin(a));
+      }
+      ctx.closePath();
       ctx.fill();
+      ctx.restore();
+    };
+    stain(0, 0, 42 + Math.random() * 32, 1.3, 0);
+    for (let i = 0; i < 48; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const distance = 25 + Math.random() * 155;
+      const r = 1.5 + Math.random() ** 3 * (distance < 90 ? 25 : 9);
+      stain(Math.cos(angle) * distance, Math.sin(angle) * distance, r, 1 + Math.random(), angle);
     }
-
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
@@ -174,6 +169,9 @@ export class VFXSystem {
   }
 
   public clearBloodDecals(): void {
+    for (const p of this.particles) {
+      if (p.isBlood) p.maxAge = 0;
+    }
     for (const d of this.decals) {
       d.active = false;
       d.mesh.visible = false;
@@ -231,12 +229,12 @@ export class VFXSystem {
     const mult = this.getBloodMultiplier();
     if (mult <= 0) return;
 
-    const count = Math.round((heavy ? 36 : 16) * mult);
+    const count = Math.round((heavy ? 22 : 9) * mult);
     for (let i = 0; i < count; i++) {
-      const speed = (heavy ? 3.5 : 2.2) + Math.random() * (heavy ? 5.5 : 3.2);
+      const speed = (heavy ? 1.6 : 0.9) + Math.random() * (heavy ? 3.8 : 1.8);
       const spreadY = (Math.random() - 0.25) * 4.5;
       const spreadZ = (Math.random() - 0.5) * 2.8;
-      const shade = Math.random() < 0.5 ? 0x8b080d : Math.random() < 0.5 ? 0x5c0407 : 0xb31217;
+      const shade = Math.random() < 0.5 ? 0x581014 : 0x360809;
       this.spawnParticle(
         pos.x + (Math.random() - 0.5) * 0.14,
         pos.y + (Math.random() - 0.5) * 0.18,
@@ -244,32 +242,32 @@ export class VFXSystem {
         dirX * speed * (0.6 + Math.random() * 0.7),
         spreadY + (heavy ? 2.2 : 1.0),
         spreadZ,
-        -19.5,
-        (heavy ? 0.85 : 0.55) + Math.random() * 0.75,
-        0.45 + Math.random() * 0.45,
+        -9.81,
+        0.065 + Math.random() ** 2 * (heavy ? 0.32 : 0.2),
+        1.6,
         shade,
         true
       );
     }
 
-    if (heavy) {
-      this.spawnFloorBloodDecal(pos.x + dirX * (0.55 + Math.random() * 0.75), (Math.random() - 0.5) * 0.65, 0.75 + Math.random() * 0.65);
-    }
   }
 
   private spawnFloorBloodDecal(x: number, z: number, size: number): void {
-    if (this.bloodIntensity === 'off') return;
+    if (this.bloodIntensity === 'off' || Math.abs(x) > 10 || Math.abs(z) > 5) return;
     const decal = this.decals[this.decalCursor];
     this.decalCursor = (this.decalCursor + 1) % this.maxDecals;
 
     decal.active = true;
     decal.age = 0;
-    decal.maxAge = 16;
+    decal.maxAge = 32;
     decal.mesh.visible = true;
-    decal.mesh.position.set(x, 0.022 + this.decalCursor * 0.0002, z);
+    decal.mesh.position.set(x, 0.003, z);
     decal.mesh.rotation.z = Math.random() * Math.PI * 2;
     decal.mesh.scale.setScalar(size);
-    (decal.mesh.material as THREE.MeshBasicMaterial).opacity = 0.82;
+    const material = decal.mesh.material as THREE.MeshStandardMaterial;
+    material.opacity = 0.72 + Math.random() * 0.23;
+    material.roughness = 0.32;
+    material.color.setScalar(1);
   }
 
   public spawnImpactSparks(pos: THREE.Vector3, dirX: number, blocked: boolean): void {
@@ -375,6 +373,11 @@ export class VFXSystem {
         continue;
       }
 
+      if (p.isBlood) {
+        const drag = Math.exp(-dt * 0.85);
+        p.vx *= drag;
+        p.vz *= drag;
+      }
       p.vy += p.gravity * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
@@ -384,8 +387,8 @@ export class VFXSystem {
       if (p.y <= 0.03) {
         p.y = 0.03;
         if (p.isBlood) {
-          if (Math.random() < 0.22) {
-            this.spawnFloorBloodDecal(p.x, p.z, 0.38 + Math.random() * 0.36);
+          if (p.scale > 0.14 || Math.random() < 0.1) {
+            this.spawnFloorBloodDecal(p.x, p.z, 0.09 + p.scale * 1.6);
           }
           p.active = false;
           this.dummy.scale.setScalar(0);
@@ -401,7 +404,12 @@ export class VFXSystem {
       const lifeRatio = 1 - p.age / p.maxAge;
       this.dummy.position.set(p.x, p.y, p.z);
       this.dummy.scale.setScalar(p.scale * lifeRatio);
-      this.dummy.rotation.set(p.age * 6, p.age * 4, 0);
+      if (p.isBlood) {
+        this.dummy.rotation.set(0, 0, Math.atan2(p.vy, p.vx));
+        this.dummy.scale.set(p.scale * 1.9, p.scale, p.scale);
+      } else {
+        this.dummy.rotation.set(p.age * 6, p.age * 4, 0);
+      }
       this.dummy.updateMatrix();
       this.instancedMesh.setMatrixAt(i, this.dummy.matrix);
       this.instancedMesh.setColorAt(i, p.color);
@@ -419,9 +427,14 @@ export class VFXSystem {
       if (d.age >= d.maxAge) {
         d.active = false;
         d.mesh.visible = false;
-      } else if (d.age > d.maxAge - 3) {
+      } else {
+        const material = d.mesh.material as THREE.MeshStandardMaterial;
+        const dry = Math.min(1, d.age / 18);
+        material.roughness = 0.32 + dry * 0.5;
+        material.color.setScalar(1 - dry * 0.47);
+        if (d.age <= d.maxAge - 3) continue;
         const fade = (d.maxAge - d.age) / 3;
-        (d.mesh.material as THREE.MeshBasicMaterial).opacity = 0.82 * fade;
+        (d.mesh.material as THREE.MeshStandardMaterial).opacity = 0.82 * fade;
       }
     }
 
@@ -444,7 +457,7 @@ export class VFXSystem {
     this.scene.remove(this.instancedMesh);
     this.instancedMesh.geometry.dispose();
     (this.instancedMesh.material as THREE.Material).dispose();
-    this.bloodDecalTexture.dispose();
+    for (const texture of this.bloodDecalTextures) texture.dispose();
     for (const d of this.decals) {
       this.scene.remove(d.mesh);
       d.mesh.geometry.dispose();

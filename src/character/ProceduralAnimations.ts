@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { FighterAnimState } from '../config/types';
 
 export type CanonicalBoneKey =
@@ -27,6 +27,8 @@ export interface BoneRigMap {
   bones: Partial<Record<CanonicalBoneKey, THREE.Bone>>;
   restQuats: Partial<Record<CanonicalBoneKey, THREE.Quaternion>>;
   hipsRestPos: THREE.Vector3;
+  bindOrientation: Partial<Record<CanonicalBoneKey, THREE.Quaternion>>;
+  pelvisSpace: THREE.Matrix3;
 }
 
 const BONE_PATTERNS: Record<CanonicalBoneKey, RegExp> = {
@@ -60,6 +62,9 @@ export function extractBoneRigMap(root: THREE.Object3D): BoneRigMap {
   const bones: Partial<Record<CanonicalBoneKey, THREE.Bone>> = {};
   const restQuats: Partial<Record<CanonicalBoneKey, THREE.Quaternion>> = {};
   const hipsRestPos = new THREE.Vector3(0, 1, 0);
+  const bindOrientation: BoneRigMap['bindOrientation'] = {};
+  const pelvisSpace = new THREE.Matrix3();
+  root.updateMatrixWorld(true);
 
   root.traverse((obj) => {
     if (!(obj as THREE.Bone).isBone) return;
@@ -69,14 +74,19 @@ export function extractBoneRigMap(root: THREE.Object3D): BoneRigMap {
       if (!bones[key] && (BONE_PATTERNS[key].test(cleanName) || BONE_PATTERNS[key].test(bone.name))) {
         bones[key] = bone;
         restQuats[key] = bone.quaternion.clone();
+        bindOrientation[key] = bone.getWorldQuaternion(new THREE.Quaternion());
         if (key === 'hips') {
           hipsRestPos.copy(bone.position);
+          // Convert metre offsets in fighter space into the parent bone's local units.
+          if (bone.parent) {
+            pelvisSpace.setFromMatrix4(bone.parent.matrixWorld).invert();
+          }
         }
       }
     }
   });
 
-  return { bones, restQuats, hipsRestPos };
+  return { bones, restQuats, hipsRestPos, bindOrientation, pelvisSpace };
 }
 
 type PoseSpec = Partial<Record<CanonicalBoneKey, [number, number, number]>> & {
@@ -102,17 +112,17 @@ const GUARD_POSE: PoseSpec = {
   spine2: [4, 6, 0],
   head: [-8, -6, 0],
   leftShoulder: [0, 0, -8],
-  leftArm: [52, 18, -58],
-  leftForeArm: [12, 95, 18],
+  leftArm: [42, 18, -25],
+  leftForeArm: [12, 101, 0],
   rightShoulder: [0, 0, 8],
-  rightArm: [48, -22, 62],
-  rightForeArm: [12, -100, -18],
-  leftUpLeg: [-22, 8, -8],
-  leftLeg: [32, 0, 0],
+  rightArm: [28, -22, 32],
+  rightForeArm: [12, -126, 0],
+  leftUpLeg: [-26, 8, -8],
+  leftLeg: [36, 0, 0],
   leftFoot: [-10, 0, 0],
-  rightUpLeg: [16, -12, 8],
-  rightLeg: [24, 0, 0],
-  rightFoot: [-12, 0, 0],
+  rightUpLeg: [13, -12, 8],
+  rightLeg: [14, 0, 0],
+  rightFoot: [-27, 0, 0],
 };
 
 function mergePose(base: PoseSpec, override: PoseSpec): PoseSpec {
@@ -154,9 +164,27 @@ function buildClip(
     const values: number[] = [];
     for (const kf of keyframes) {
       const rot = kf.pose[key] || GUARD_POSE[key] || [0, 0, 0];
-      euler.set(rot[0] * DEG, rot[1] * DEG, rot[2] * DEG, 'XYZ');
-      deltaQ.setFromEuler(euler);
-      finalQ.copy(restQ).multiply(deltaQ);
+      const side = key.startsWith('right') ? 1 : -1;
+      if (key.endsWith('ForeArm')) {
+        // Flex in the plane of the upper arm. Both elbows bend towards the face.
+        const flex = Math.min(132, Math.abs(rot[1]));
+        const arm = kf.pose[side === 1 ? 'rightArm' : 'leftArm'] ?? [45, 0, 45];
+        const yaw = side * (90 - Math.abs(arm[2]) * 0.44) * DEG;
+        const axis = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+        deltaQ.setFromAxisAngle(axis, flex * DEG);
+      } else if (key.endsWith('Arm')) {
+        const elevation = Math.max(-65, Math.min(85, rot[0] - 85));
+        const reach = Math.max(24, Math.min(112, 90 - Math.abs(rot[2]) * 0.44));
+        euler.set(-elevation * DEG, side * reach * DEG, 0, 'XYZ');
+      } else if (key.endsWith('Shoulder')) {
+        euler.set(0, side * Math.abs(rot[1]) * DEG * 0.4, rot[2] * DEG * 0.3);
+      } else {
+        const weight = key.startsWith('spine') ? 0.46 : 1;
+        euler.set(rot[0] * DEG * weight, rot[1] * DEG * weight, rot[2] * DEG * weight, 'XYZ');
+      }
+      if (!key.endsWith('ForeArm')) deltaQ.setFromEuler(euler);
+      const bind = rig.bindOrientation[key]!;
+      finalQ.copy(restQ).multiply(bind.clone().invert()).multiply(deltaQ).multiply(bind);
       values.push(finalQ.x, finalQ.y, finalQ.z, finalQ.w);
     }
 
@@ -165,17 +193,11 @@ function buildClip(
 
   if (usesHipsPos && rig.bones.hips) {
     const hips = rig.bones.hips;
-    // Scale hips offset relative to hipsRestPos.y (some Mixamo GLBs are in cm ~95, others in m ~0.95)
-    const unitScale = rig.hipsRestPos.y > 10 ? 100 : 1;
     const posValues: number[] = [];
     for (const kf of keyframes) {
-      const dy = (kf.pose.hipsOffsetY ?? 0) * unitScale;
-      const dz = (kf.pose.hipsOffsetZ ?? 0) * unitScale;
-      posValues.push(
-        rig.hipsRestPos.x,
-        rig.hipsRestPos.y + dy,
-        rig.hipsRestPos.z + dz
-      );
+      const offset = new THREE.Vector3(0, kf.pose.hipsOffsetY ?? 0, kf.pose.hipsOffsetZ ?? 0);
+      offset.applyMatrix3(rig.pelvisSpace).add(rig.hipsRestPos);
+      posValues.push(offset.x, offset.y, offset.z);
     }
     tracks.push(new THREE.VectorKeyframeTrack(`${hips.name}.position`, times, posValues));
   }
@@ -197,12 +219,12 @@ export function buildFightingAnimationClips(
       pose: mergePose(GUARD_POSE, {
         hipsOffsetY: -0.075,
         spine: [11, 12, 0],
-        leftArm: [56, 20, -54],
-        rightArm: [52, -24, 58],
+        leftArm: [44, 20, -24],
+        rightArm: [30, -24, 31],
         leftUpLeg: [-26, 8, -8],
         leftLeg: [38, 0, 0],
-        rightUpLeg: [18, -12, 8],
-        rightLeg: [30, 0, 0],
+        rightUpLeg: [14, -12, 8],
+        rightLeg: [17, 0, 0],
       }),
     },
     { time: 1.5, pose: GUARD_POSE },
@@ -281,6 +303,13 @@ export function buildFightingAnimationClips(
       }),
     },
     {
+      time: 0.19,
+      pose: mergePose(GUARD_POSE, {
+        hipsOffsetY: -0.035, leftUpLeg: [-18, 0, -8], leftLeg: [54, 0, 0],
+        rightUpLeg: [-4, 0, 8], rightLeg: [16, 0, 0],
+      }),
+    },
+    {
       time: 0.38,
       pose: mergePose(GUARD_POSE, {
         hipsOffsetY: -0.05,
@@ -289,6 +318,13 @@ export function buildFightingAnimationClips(
         leftLeg: [24, 0, 0],
         rightUpLeg: [20, -4, 6],
         rightLeg: [36, 0, 0],
+      }),
+    },
+    {
+      time: 0.57,
+      pose: mergePose(GUARD_POSE, {
+        hipsOffsetY: -0.035, rightUpLeg: [-18, 0, 8], rightLeg: [54, 0, 0],
+        leftUpLeg: [-4, 0, -8], leftLeg: [16, 0, 0],
       }),
     },
     {
@@ -467,24 +503,24 @@ export function buildFightingAnimationClips(
     {
       time: 0.09,
       pose: mergePose(GUARD_POSE, {
-        hips: [6, 18, 0],
-        hipsOffsetZ: 0.14,
-        spine: [10, 26, 0],
-        spine2: [4, 20, 0],
+        hips: [6, 12, 0],
+        hipsOffsetZ: 0.08,
+        spine: [10, 14, 0],
+        spine2: [4, 6, 0],
         rightShoulder: [0, 18, 0],
-        rightArm: [82, -12, 6],
+        rightArm: [93, -12, 6],
         rightForeArm: [0, -8, 0],
-        leftArm: [56, 32, -62],
-        leftForeArm: [12, 110, 15],
+        leftArm: [34, 32, -45],
+        leftForeArm: [12, 112, 15],
       }),
     },
     {
       time: 0.18,
       pose: mergePose(GUARD_POSE, {
         hips: [6, 16, 0],
-        hipsOffsetZ: 0.12,
-        spine: [10, 22, 0],
-        rightArm: [78, -10, 10],
+        hipsOffsetZ: 0.08,
+        spine: [10, 14, 0],
+        rightArm: [88, -10, 10],
         rightForeArm: [0, -12, 0],
       }),
     },
@@ -507,13 +543,13 @@ export function buildFightingAnimationClips(
     {
       time: 0.26,
       pose: mergePose(GUARD_POSE, {
-        hips: [10, 38, 0],
+        hips: [10, 24, 0],
         hipsOffsetY: -0.08,
-        hipsOffsetZ: 0.28,
-        spine: [16, 42, -6],
-        spine2: [8, 28, 0],
+        hipsOffsetZ: 0.15,
+        spine: [16, 16, -6],
+        spine2: [8, 8, 0],
         rightShoulder: [0, 26, 0],
-        rightArm: [88, 12, 4],
+        rightArm: [95, 12, 4],
         rightForeArm: [0, -6, 0],
         leftArm: [30, 42, -65],
         leftUpLeg: [-36, 10, -8],
@@ -529,7 +565,7 @@ export function buildFightingAnimationClips(
     {
       time: 0.13,
       pose: mergePose(GUARD_POSE, {
-        hips: [-8, -26, 0],
+        hips: [-8, -8, 0],
         hipsOffsetZ: 0.12,
         spine: [-10, 18, 0],
         rightUpLeg: [-92, 0, 8],
@@ -565,12 +601,12 @@ export function buildFightingAnimationClips(
     {
       time: 0.28,
       pose: mergePose(GUARD_POSE, {
-        hips: [-12, -72, -24],
-        hipsOffsetZ: 0.22,
+        hips: [-12, -26, -12],
+        hipsOffsetZ: 0.09,
         spine: [-14, 42, -18],
         leftArm: [42, 35, -62],
         rightArm: [24, -45, 58],
-        rightUpLeg: [-112, 25, 26],
+        rightUpLeg: [-110, 12, 14],
         rightLeg: [8, 0, 0],
         rightFoot: [28, 0, 0],
         leftUpLeg: [6, 15, -4],
@@ -674,10 +710,10 @@ export function buildFightingAnimationClips(
         hipsOffsetY: -0.08,
         spine: [14, 4, 0],
         head: [10, 0, 0],
-        leftArm: [82, 34, -36],
-        leftForeArm: [24, 118, 28],
-        rightArm: [82, -34, 36],
-        rightForeArm: [24, -118, -28],
+        leftArm: [42, 34, -22],
+        leftForeArm: [24, 109, 28],
+        rightArm: [42, -34, 22],
+        rightForeArm: [24, -109, -28],
       }),
     },
     {
@@ -686,10 +722,10 @@ export function buildFightingAnimationClips(
         hipsOffsetY: -0.09,
         spine: [15, 4, 0],
         head: [10, 0, 0],
-        leftArm: [84, 34, -34],
-        leftForeArm: [24, 120, 28],
-        rightArm: [84, -34, 34],
-        rightForeArm: [24, -120, -28],
+        leftArm: [42, 34, -22],
+        leftForeArm: [24, 109, 28],
+        rightArm: [42, -34, 22],
+        rightForeArm: [24, -109, -28],
       }),
     },
   ]);
@@ -701,10 +737,10 @@ export function buildFightingAnimationClips(
       pose: mergePose(GUARD_POSE, {
         hipsOffsetY: -0.45,
         spine: [26, 4, 0],
-        leftArm: [82, 34, -36],
-        leftForeArm: [24, 118, 28],
-        rightArm: [82, -34, 36],
-        rightForeArm: [24, -118, -28],
+        leftArm: [42, 34, -22],
+        leftForeArm: [24, 109, 28],
+        rightArm: [42, -34, 22],
+        rightForeArm: [24, -109, -28],
         leftUpLeg: [-88, 12, -12],
         leftLeg: [118, 0, 0],
         rightUpLeg: [-76, -14, 12],
@@ -716,10 +752,10 @@ export function buildFightingAnimationClips(
       pose: mergePose(GUARD_POSE, {
         hipsOffsetY: -0.46,
         spine: [26, 4, 0],
-        leftArm: [82, 34, -36],
-        leftForeArm: [24, 118, 28],
-        rightArm: [82, -34, 36],
-        rightForeArm: [24, -118, -28],
+        leftArm: [42, 34, -22],
+        leftForeArm: [24, 109, 28],
+        rightArm: [42, -34, 22],
+        rightForeArm: [24, -109, -28],
         leftUpLeg: [-88, 12, -12],
         leftLeg: [118, 0, 0],
         rightUpLeg: [-76, -14, 12],
@@ -848,6 +884,28 @@ export function buildFightingAnimationClips(
     { time: 0.48, pose: GUARD_POSE },
   ]);
 
+  const hit_body = buildClip('hit_body', 0.38, rig, [
+    { time: 0, pose: GUARD_POSE },
+    { time: 0.1, pose: mergePose(GUARD_POSE, {
+      hipsOffsetZ: -0.12, hipsOffsetY: -0.1, hips: [12, -12, 0],
+      spine: [32, 12, 8], spine1: [24, 4, 0], head: [8, 0, 0],
+      leftArm: [27, 0, -46], rightArm: [20, 0, 36],
+      leftForeArm: [0, 75, 0], rightForeArm: [0, -68, 0],
+      leftUpLeg: [-35, 0, -8], leftLeg: [50, 0, 0],
+      rightUpLeg: [-12, 0, 8], rightLeg: [35, 0, 0],
+    }) },
+    { time: 0.38, pose: GUARD_POSE },
+  ]);
+  const hit_low = buildClip('hit_low', 0.34, rig, [
+    { time: 0, pose: GUARD_POSE },
+    { time: 0.1, pose: mergePose(GUARD_POSE, {
+      hipsOffsetY: -0.12, hipsOffsetZ: -0.09, spine: [22, -10, 0],
+      leftUpLeg: [-50, 0, -8], leftLeg: [75, 0, 0],
+      rightUpLeg: [-8, 0, 8], rightLeg: [29, 0, 0],
+    }) },
+    { time: 0.34, pose: GUARD_POSE },
+  ]);
+
   // 24. Stagger (Guard Break / Finish Him daze loop)
   const stagger = buildClip('stagger', 1.2, rig, [
     {
@@ -926,6 +984,7 @@ export function buildFightingAnimationClips(
       time: 0.0,
       pose: mergePose(GUARD_POSE, {
         hipsOffsetY: -0.82,
+        hipsOffsetZ: -0.55,
         hips: [-86, 0, 0],
         leftUpLeg: [-8, 0, -10],
         rightUpLeg: [-6, 0, 10],
@@ -1075,6 +1134,8 @@ export function buildFightingAnimationClips(
     ultimate,
     hit_light,
     hit_heavy,
+    hit_body,
+    hit_low,
     stagger,
     knockdown,
     getup,
