@@ -1,4 +1,4 @@
-﻿import { ARENA_LIST } from '../config/arenas';
+import { ARENA_LIST } from '../config/arenas';
 import { FIGHTERS, FIGHTER_LIST } from '../config/fighters';
 import { formatKeyCode } from '../config/settings';
 import {
@@ -303,10 +303,13 @@ export class UIManager {
   private renderArenaSelect(): void {
     const cardsHtml = ARENA_LIST.map(
       (a) => `
-      <div class="arena-card ${this.arenaChoice === a.id ? 'selected' : ''}" data-arena="${a.id}">
-        <div style="font-family:var(--font-display);font-size:1.25rem;font-weight:900;color:${a.accentHex}">${a.name}</div>
-        <div style="font-size:0.8rem;letter-spacing:0.15em;color:var(--gold);text-transform:uppercase">${a.subtitle}</div>
-        <p style="font-size:0.88rem;color:#d1d5db;line-height:1.4">${a.description}</p>
+      <div class="arena-card ${this.arenaChoice === a.id ? 'selected' : ''} ${a.id === 'church' ? 'horror-card' : ''}" data-arena="${a.id}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div style="font-family:var(--font-display);font-size:1.18rem;font-weight:900;color:${a.accentHex}">${a.name}</div>
+          ${a.id === 'church' ? '<span class="horror-badge">HORROR BG</span>' : ''}
+        </div>
+        <div style="font-size:0.78rem;letter-spacing:0.14em;color:var(--gold);text-transform:uppercase">${a.subtitle}</div>
+        <p style="font-size:0.84rem;color:#d1d5db;line-height:1.38">${a.description}</p>
       </div>
     `
     ).join('');

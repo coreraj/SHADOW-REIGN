@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import { AIController } from '../ai/AIController';
 import { ArenaSystem } from '../arena/ArenaSystem';
 import { AudioSystem } from '../audio/AudioSystem';
@@ -286,7 +286,7 @@ export class GameEngine {
 
   public async nextArcadeStage(): Promise<void> {
     this.arcadeStage++;
-    const arenas: ArenaId[] = ['temple', 'hell', 'cyber', 'frozen'];
+    const arenas: ArenaId[] = ['temple', 'church', 'hell', 'cyber', 'frozen'];
     this.selectedP2 = this.arcadeOpponents[this.arcadeStage] || 'titan';
     this.selectedArena = arenas[this.arcadeStage % arenas.length];
     await this.startMatch(false);

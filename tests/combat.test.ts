@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { CombatSystem } from '../src/combat/CombatSystem';
 import { AnimationStateMachine } from '../src/character/AnimationStateMachine';
@@ -24,9 +24,10 @@ describe('SHADOW REIGN â€” Core Combat & Config Integrity', () => {
     }
   });
 
-  it('defines all 4 fighting arenas with valid stage bounds', () => {
-    expect(ARENA_LIST).toHaveLength(4);
+  it('defines all 5 fighting arenas including Abandoned Church horror arena', () => {
+    expect(ARENA_LIST).toHaveLength(5);
     expect(ARENAS.temple.boundsX).toBeGreaterThan(5);
+    expect(ARENAS.church.boundsX).toBeGreaterThan(5);
     expect(ARENAS.hell.boundsX).toBeGreaterThan(5);
     expect(ARENAS.cyber.boundsX).toBeGreaterThan(5);
     expect(ARENAS.frozen.boundsX).toBeGreaterThan(5);

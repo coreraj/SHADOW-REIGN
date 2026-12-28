@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { ARENAS } from '../config/arenas';
 import { ArenaId, GameSettings } from '../config/types';
@@ -35,6 +35,9 @@ export class ArenaSystem {
 
   private shaderMaterials: THREE.ShaderMaterial[] = [];
   private flickerLights: Array<{ light: THREE.PointLight; base: number; phase: number }> = [];
+  private swayingObjects: Array<{ obj: THREE.Object3D; amp: number; speed: number; phase: number }> = [];
+  private lightningLight: THREE.DirectionalLight | null = null;
+  private nextLightningTime = 5.5;
   private ambientParticles: AmbientParticles | null = null;
   private traffic: TrafficVehicle[] = [];
   private mainDirLight: THREE.DirectionalLight | null = null;
@@ -82,7 +85,7 @@ export class ArenaSystem {
     group.add(rimLight);
 
     // Build gradient sky dome
-    if (arenaId !== 'temple') this.addSkyDome(group, cfg.skyTopColor, cfg.skyBottomColor);
+    if (arenaId !== 'temple' && arenaId !== 'church') this.addSkyDome(group, cfg.skyTopColor, cfg.skyBottomColor);
 
     switch (arenaId) {
       case 'temple':
@@ -91,6 +94,16 @@ export class ArenaSystem {
         rimLight.color.setHex(0xffbc80);
         rimLight.intensity = 2.1;
         this.buildAbandonedTemple(group);
+        break;
+      case 'church':
+        hemi.intensity = 0.72;
+        keyLight.color.setHex(0x9fb8db);
+        keyLight.intensity = 2.1;
+        keyLight.position.set(3, 12, 6);
+        rimLight.color.setHex(0x4b74b8);
+        rimLight.intensity = 1.9;
+        rimLight.position.set(0, 8, -10);
+        this.buildAbandonedChurch(group);
         break;
       case 'hell':
         keyLight.color.setHex(0xff9b6a);
@@ -320,6 +333,615 @@ export class ArenaSystem {
 
     // Falling autumn leaves
     this.addAmbientParticles(group, 90, 0xd3a170, 0.027, { x: 14, yMin: 0.1, yMax: 9, zMin: -6, zMax: 4 }, -0.85, true);
+  }
+
+  private createAgedWoodTexture(): THREE.CanvasTexture {
+    const cached = this.templeMaps.get('church_wood') as THREE.CanvasTexture | undefined;
+    if (cached) return cached;
+
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#241811';
+    ctx.fillRect(0, 0, size, size);
+
+    let seed = 9091;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // Weathered dark oak planks & wood grain
+    const planks = 6;
+    const ph = size / planks;
+    for (let p = 0; p < planks; p++) {
+      const y0 = p * ph;
+      const tone = 24 + Math.floor(rand() * 18);
+      ctx.fillStyle = `rgb(${tone + 14}, ${tone + 4}, ${tone - 3})`;
+      ctx.fillRect(0, y0 + 2, size, ph - 4);
+      for (let g = 0; g < 40; g++) {
+        ctx.fillStyle = `rgba(0,0,0,${0.08 + rand() * 0.22})`;
+        ctx.fillRect(0, y0 + rand() * ph, size, 1 + rand() * 2);
+      }
+      ctx.fillStyle = 'rgba(5,3,2,0.85)';
+      ctx.fillRect(0, y0, size, 3);
+    }
+
+    // Mold & dust streaks
+    for (let i = 0; i < 120; i++) {
+      ctx.fillStyle = `rgba(18,22,18,${0.06 + rand() * 0.1})`;
+      ctx.fillRect(rand() * size, rand() * size, 6 + rand() * 28, 3 + rand() * 14);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    this.templeMaps.set('church_wood', tex);
+    return tex;
+  }
+
+  private createStainedGlassTexture(isRose: boolean): THREE.CanvasTexture {
+    const key = isRose ? 'church_rose_glass' : 'church_lancet_glass';
+    const cached = this.templeMaps.get(key) as THREE.CanvasTexture | undefined;
+    if (cached) return cached;
+
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.fillStyle = '#070a12';
+    ctx.fillRect(0, 0, size, size);
+
+    if (isRose) {
+      const cx = size / 2;
+      const cy = size / 2;
+      // Glowing moonlit stained glass radial petals
+      const colors = ['#7f1d1d', '#1e3a8a', '#92400e', '#312e81', '#991b1b', '#1d4ed8'];
+      const segments = 12;
+      for (let i = 0; i < segments; i++) {
+        const a0 = (i / segments) * Math.PI * 2;
+        const a1 = ((i + 1) / segments) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, size * 0.46, a0, a1);
+        ctx.closePath();
+        // Shatter 2 panes to reveal stark cold moonlight
+        ctx.fillStyle = i === 2 || i === 7 ? '#a8d1ff' : colors[i % colors.length];
+        ctx.fill();
+        ctx.strokeStyle = '#0a0a0d';
+        ctx.lineWidth = 10;
+        ctx.stroke();
+      }
+      // Concentric Gothic lead tracery rings
+      for (const r of [0.14, 0.28, 0.45]) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, size * r, 0, Math.PI * 2);
+        ctx.strokeStyle = '#0a0a0d';
+        ctx.lineWidth = 12;
+        ctx.stroke();
+      }
+    } else {
+      // Tall Gothic Lancet stained glass with diamond lead lattice & shattered moonlight breach
+      const grad = ctx.createLinearGradient(0, 0, 0, size);
+      grad.addColorStop(0, '#1e3a8a');
+      grad.addColorStop(0.45, '#581c87');
+      grad.addColorStop(0.75, '#7f1d1d');
+      grad.addColorStop(1, '#171722');
+      ctx.fillStyle = grad;
+      ctx.fillRect(16, 16, size - 32, size - 32);
+
+      // Shattered jagged moonlight hole
+      ctx.fillStyle = '#b9dcff';
+      ctx.beginPath();
+      ctx.moveTo(size * 0.34, size * 0.22);
+      ctx.lineTo(size * 0.68, size * 0.28);
+      ctx.lineTo(size * 0.58, size * 0.52);
+      ctx.lineTo(size * 0.28, size * 0.46);
+      ctx.closePath();
+      ctx.fill();
+
+      // Lead muntin diamond grid
+      ctx.strokeStyle = '#09090c';
+      ctx.lineWidth = 8;
+      for (let i = -size; i < size * 2; i += 64) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i + size, size);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(i + size, 0);
+        ctx.lineTo(i, size);
+        ctx.stroke();
+      }
+      // Heavy vertical mullions
+      ctx.lineWidth = 14;
+      ctx.strokeRect(12, 12, size - 24, size - 24);
+      ctx.beginPath();
+      ctx.moveTo(size / 2, 0);
+      ctx.lineTo(size / 2, size);
+      ctx.stroke();
+    }
+
+    // Grime & cobweb darkening around edges
+    const vig = ctx.createRadialGradient(size / 2, size / 2, size * 0.15, size / 2, size / 2, size * 0.56);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.72)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, size, size);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.templeMaps.set(key, tex);
+    return tex;
+  }
+
+  private createGothicArchMesh(
+    width: number,
+    height: number,
+    thickness: number,
+    openingW: number,
+    openingH: number,
+    mat: THREE.Material
+  ): THREE.Mesh {
+    const hw = width / 2;
+    const ohw = openingW / 2;
+    const shape = new THREE.Shape();
+    shape.moveTo(-hw, 0);
+    shape.lineTo(hw, 0);
+    shape.lineTo(hw, height);
+    shape.lineTo(-hw, height);
+    shape.closePath();
+
+    // Pointed Gothic ogive arch cutout
+    const hole = new THREE.Path();
+    hole.moveTo(-ohw, 0);
+    hole.lineTo(-ohw, openingH * 0.62);
+    hole.quadraticCurveTo(-ohw * 0.85, openingH * 0.9, 0, openingH);
+    hole.quadraticCurveTo(ohw * 0.85, openingH * 0.9, ohw, openingH * 0.62);
+    hole.lineTo(ohw, 0);
+    hole.closePath();
+    shape.holes.push(hole);
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: thickness,
+      bevelEnabled: true,
+      bevelThickness: 0.08,
+      bevelSize: 0.06,
+      bevelSegments: 2,
+    });
+    geo.translate(0, 0, -thickness / 2);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  private buildAbandonedChurch(group: THREE.Group): void {
+    // Bruised stormy midnight HDR sky behind shattered cathedral windows
+    const skyMap = new RGBELoader().load('/assets/temple/sky.hdr');
+    this.templeMaps.set('church_sky', skyMap);
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(90, 48, 24),
+      new THREE.MeshBasicMaterial({ map: skyMap, side: THREE.BackSide, fog: false, color: 0x1e2c44 })
+    );
+    sky.rotation.y = 2.4;
+    group.add(sky);
+
+    // Load Poly Haven 4K stone PBR maps tinted into cold weathered Gothic cathedral slate
+    const loadStone = (name: string) => {
+      const key = 'church_' + name;
+      const cached = this.templeMaps.get(key);
+      if (cached) return cached;
+      const map = new THREE.TextureLoader().load('/assets/temple/' + name + '.jpg');
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      map.repeat.set(6, 4);
+      map.anisotropy = 8;
+      if (name === 'diff') map.colorSpace = THREE.SRGBColorSpace;
+      this.templeMaps.set(key, map);
+      return map;
+    };
+
+    const stoneDiff = loadStone('diff');
+    const stoneNorm = loadStone('nor_gl');
+    const stoneArm = loadStone('arm');
+    const woodTex = this.createAgedWoodTexture();
+
+    const floorMat = new THREE.MeshStandardMaterial({
+      map: stoneDiff,
+      color: 0x4b515c,
+      normalMap: stoneNorm,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: stoneArm,
+      aoMap: stoneArm,
+      roughness: 0.78,
+      metalness: 0.06,
+    });
+
+    const wallStoneMat = new THREE.MeshStandardMaterial({
+      map: stoneDiff,
+      color: 0x353b45,
+      normalMap: stoneNorm,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: stoneArm,
+      roughness: 0.92,
+      metalness: 0.04,
+    });
+
+    const woodMat = new THREE.MeshStandardMaterial({
+      map: woodTex,
+      color: 0x6b5242,
+      roughness: 0.88,
+      metalness: 0.05,
+    });
+
+    const rustyIronMat = new THREE.MeshStandardMaterial({
+      color: 0x1a1716,
+      metalness: 0.82,
+      roughness: 0.56,
+    });
+
+    const waxMat = new THREE.MeshStandardMaterial({
+      color: 0xd9cdb8,
+      roughness: 0.65,
+      metalness: 0.0,
+    });
+
+    // 1. Cracked Nave Stone Floor
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(26, 1, 18), floorMat);
+    floor.position.set(0, -0.5, -2.5);
+    floor.receiveShadow = true;
+    group.add(floor);
+
+    // Tattered dark-crimson ceremonial carpet runner leading to the desecrated altar
+    const runnerMat = new THREE.MeshStandardMaterial({
+      color: 0x3d090d,
+      roughness: 0.96,
+      metalness: 0.02,
+    });
+    const runner = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 13.5), runnerMat);
+    runner.rotation.x = -Math.PI / 2;
+    runner.position.set(0, 0.012, -3.2);
+    runner.receiveShadow = true;
+    group.add(runner);
+
+    // 2. Gothic Nave Colonade — Clustered Stone Pillars & Pointed Ribbed Archways
+    const colPositions = [-10.5, -6.5, -2.8, 2.8, 6.5, 10.5];
+    for (const cx of colPositions) {
+      const isInner = Math.abs(cx) < 4;
+      const zPos = isInner ? -7.2 : -5.4;
+      const h = isInner ? 10.5 : 8.6;
+
+      // Main shaft + bundled Gothic ribs
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, h, 16), wallStoneMat);
+      shaft.position.set(cx, h * 0.5, zPos);
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      group.add(shaft);
+
+      // Plinth & Gothic capital
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.65, 1.35), wallStoneMat);
+      plinth.position.set(cx, 0.325, zPos);
+      group.add(plinth);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.44, 0.5, 12), wallStoneMat);
+      cap.position.set(cx, h - 0.25, zPos);
+      group.add(cap);
+    }
+
+    // Back Gothic Apse Wall with 3 Pointed Arches
+    const centerArch = this.createGothicArchMesh(6.2, 11.2, 0.9, 4.4, 7.6, wallStoneMat);
+    centerArch.position.set(0, 0, -9.8);
+    group.add(centerArch);
+
+    for (const side of [-1, 1]) {
+      const sideArch = this.createGothicArchMesh(5.8, 10.4, 0.85, 3.6, 6.8, wallStoneMat);
+      sideArch.position.set(side * 6.0, 0, -9.2);
+      sideArch.rotation.y = -side * 0.16;
+      group.add(sideArch);
+
+      // Flanking cathedral side walls framing the horror interior
+      const wingWall = this.createGothicArchMesh(8.0, 10.2, 0.9, 4.2, 6.6, wallStoneMat);
+      wingWall.position.set(side * 11.8, 0, -4.6);
+      wingWall.rotation.y = side * (Math.PI / 2 - 0.22);
+      group.add(wingWall);
+    }
+
+    // Vaulted Overhead Timber Roof Beams (half-collapsed Gothic ceiling)
+    for (const bz of [-3.5, -6.5, -9.0]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(22, 0.45, 0.55), woodMat);
+      beam.position.set(0, 9.2, bz);
+      beam.rotation.z = bz === -6.5 ? 0.045 : 0; // Slightly sagging broken beam
+      group.add(beam);
+    }
+
+    // 3. Shattered Gothic Stained-Glass Lancet Windows + Circular Rose Window
+    const lancetTex = this.createStainedGlassTexture(false);
+    const roseTex = this.createStainedGlassTexture(true);
+
+    const lancetMat = new THREE.MeshStandardMaterial({
+      map: lancetTex,
+      emissive: 0x6ea4e8,
+      emissiveMap: lancetTex,
+      emissiveIntensity: 1.45,
+      roughness: 0.25,
+      metalness: 0.1,
+    });
+    const roseMat = new THREE.MeshStandardMaterial({
+      map: roseTex,
+      emissive: 0x7cb0f2,
+      emissiveMap: roseTex,
+      emissiveIntensity: 1.65,
+      roughness: 0.22,
+      metalness: 0.1,
+    });
+
+    // Central high Rose Window above the altar
+    const roseWin = new THREE.Mesh(new THREE.CircleGeometry(2.15, 28), roseMat);
+    roseWin.position.set(0, 8.2, -10.35);
+    group.add(roseWin);
+
+    // Tall Lancet windows behind the center & side arches
+    for (const wx of [-5.9, 0, 5.9]) {
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(wx === 0 ? 4.2 : 3.4, 6.6), lancetMat);
+      win.position.set(wx, 3.6, wx === 0 ? -10.35 : -9.8);
+      if (wx !== 0) win.rotation.y = -Math.sign(wx) * 0.16;
+      group.add(win);
+    }
+
+    // 4. Volumetric Moonlight God-Ray Shafts pouring diagonally from the shattered windows
+    const godRayMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
+        uTime: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          float edgeX = 1.0 - smoothstep(0.0, 0.5, abs(vUv.x - 0.5));
+          float fadeY = smoothstep(0.0, 0.35, vUv.y) * (1.0 - smoothstep(0.65, 1.0, vUv.y));
+          float shimmer = 0.85 + 0.15 * sin(vUv.x * 16.0 + uTime * 0.6);
+          float alpha = edgeX * edgeX * fadeY * shimmer * 0.14;
+          gl_FragColor = vec4(vec3(0.55, 0.76, 1.0), alpha);
+        }
+      `,
+    });
+    this.shaderMaterials.push(godRayMat);
+
+    for (const rx of [-4.6, 0, 4.6]) {
+      const ray = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 11.5), godRayMat);
+      ray.position.set(rx, 4.1, -5.8);
+      ray.rotation.x = 0.56;
+      ray.rotation.z = rx * -0.04;
+      group.add(ray);
+    }
+
+    // 5. Desecrated Stone Altar, Crooked Iron Cross & Wind-Blown Tattered Altar Cloth
+    for (let i = 0; i < 3; i++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(5.8 - i * 0.5, 0.2, 3.2 - i * 0.35), wallStoneMat);
+      step.position.set(0, 0.1 + i * 0.2, -7.8 - i * 0.22);
+      step.receiveShadow = true;
+      group.add(step);
+    }
+
+    const altar = new THREE.Mesh(new THREE.BoxGeometry(3.1, 1.15, 1.25), wallStoneMat);
+    altar.position.set(0, 1.15, -8.3);
+    altar.castShadow = true;
+    altar.receiveShadow = true;
+    group.add(altar);
+
+    // Tattered wind-swaying crimson-black altar cloth
+    const altarClothMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          float sway = sin(uv.x * 8.0 + uTime * 1.9) * 0.08 * (1.0 - uv.y);
+          p.z += sway;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          // Ragged torn bottom edge
+          float tear = 0.16 + 0.12 * sin(vUv.x * 29.0) * sin(vUv.x * 11.0);
+          if (vUv.y < tear) discard;
+          float border = step(0.08, vUv.x) * step(vUv.x, 0.92);
+          vec3 base = mix(vec3(0.32, 0.2, 0.06), vec3(0.16, 0.02, 0.03), border);
+          gl_FragColor = vec4(base * (0.75 + 0.25 * vUv.y), 1.0);
+        }
+      `,
+    });
+    this.shaderMaterials.push(altarClothMat);
+    const altarCloth = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.12, 12, 12), altarClothMat);
+    altarCloth.position.set(0, 1.14, -7.65);
+    group.add(altarCloth);
+
+    // Towering crooked wrought-iron Gothic Cross behind the altar
+    const crossGroup = new THREE.Group();
+    const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.22, 4.1, 0.22), rustyIronMat);
+    vBar.position.y = 2.05;
+    const hBar = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.22, 0.22), rustyIronMat);
+    hBar.position.y = 3.05;
+    crossGroup.add(vBar, hBar);
+    crossGroup.position.set(0, 1.65, -8.85);
+    crossGroup.rotation.z = 0.075; // Eerily tilted / desecrated
+    group.add(crossGroup);
+
+    // 6. Broken & Overturned Wooden Pews flanking the aisle
+    const buildPew = (x: number, z: number, rotY: number, overturned = false) => {
+      const pew = new THREE.Group();
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.1, 0.55), woodMat);
+      seat.position.y = 0.48;
+      const back = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.62, 0.1), woodMat);
+      back.position.set(0, 0.82, -0.24);
+      back.rotation.x = -0.1;
+      const legL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.95, 0.58), woodMat);
+      legL.position.set(-1.38, 0.475, 0);
+      const legR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.95, 0.58), woodMat);
+      legR.position.set(1.38, 0.475, 0);
+      pew.add(seat, back, legL, legR);
+      pew.traverse((c) => {
+        if ((c as THREE.Mesh).isMesh) {
+          c.castShadow = true;
+          c.receiveShadow = true;
+        }
+      });
+      pew.position.set(x, overturned ? 0.34 : 0, z);
+      pew.rotation.y = rotY;
+      if (overturned) {
+        pew.rotation.x = 1.25;
+        pew.rotation.z = 0.18;
+      }
+      group.add(pew);
+    };
+
+    buildPew(-4.4, -3.9, 0.08, false);
+    buildPew(-4.8, -5.6, -0.14, true); // Overturned broken pew!
+    buildPew(4.4, -3.9, -0.06, false);
+    buildPew(4.7, -5.7, 0.12, false);
+
+    // Scattered fallen stone rubble & debris along the back edges
+    const rubbleCoords = [
+      [-6.2, -3.2, 0.38], [-3.4, -4.7, 0.25], [2.9, -4.6, 0.3],
+      [6.1, -3.5, 0.42], [-1.8, -6.2, 0.26], [4.2, -6.5, 0.34],
+    ];
+    for (const [rx, rz, rs] of rubbleCoords) {
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rs, 0), wallStoneMat);
+      rock.position.set(rx, rs * 0.45, rz);
+      rock.rotation.set(rx, rz, rx * 0.7);
+      rock.scale.set(1.3, 0.65, 1.0);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      group.add(rock);
+    }
+
+    // 7. Flickering Wrought-Iron Candelabras & Animated Candle Flames (GLSL)
+    const candleFlameMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 } },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = vUv - vec2(0.5, 0.18);
+          p.x += sin(uTime * 11.0 + vUv.y * 8.0) * 0.06 * vUv.y;
+          float d = length(vec2(p.x * 2.6, p.y * 1.15));
+          float alpha = smoothstep(0.46, 0.06, d) * smoothstep(0.0, 0.15, vUv.y);
+          vec3 col = mix(vec3(1.0, 0.28, 0.02), vec3(2.8, 1.85, 0.65), smoothstep(0.35, 0.0, d));
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+    });
+    this.shaderMaterials.push(candleFlameMat);
+
+    const addCandle = (parent: THREE.Object3D, x: number, y: number, z: number, h: number) => {
+      const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, h, 8), waxMat);
+      wax.position.set(x, y + h * 0.5, z);
+      parent.add(wax);
+      const flame = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 0.28), candleFlameMat);
+      flame.position.set(x, y + h + 0.11, z);
+      parent.add(flame);
+    };
+
+    for (const cx of [-6.9, -2.6, 2.6, 6.9]) {
+      const zPos = Math.abs(cx) < 4 ? -6.9 : -3.6;
+      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 1.55, 8), rustyIronMat);
+      stand.position.set(cx, 0.775, zPos);
+      stand.castShadow = true;
+      group.add(stand);
+
+      const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.06, 0.06), rustyIronMat);
+      crossbar.position.set(cx, 1.55, zPos);
+      group.add(crossbar);
+
+      addCandle(group, cx - 0.26, 1.58, zPos, 0.26);
+      addCandle(group, cx, 1.58, zPos, 0.34);
+      addCandle(group, cx + 0.26, 1.58, zPos, 0.24);
+
+      const light = new THREE.PointLight(0xff8c32, 3.8, 10.5);
+      light.position.set(cx, 2.05, zPos + 0.2);
+      group.add(light);
+      this.flickerLights.push({ light, base: 3.8, phase: cx * 2.1 });
+    }
+
+    // 8. Swaying Hanging Rusty Iron Chandelier & Ceiling Chains
+    const chandelier = new THREE.Group();
+    chandelier.position.set(0, 9.2, -3.5);
+    const chainRod = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 3.8, 6), rustyIronMat);
+    chainRod.position.y = -1.9;
+    chandelier.add(chainRod);
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.06, 8, 24), rustyIronMat);
+    ring.rotation.x = Math.PI / 2;
+    ring.position.y = -3.8;
+    chandelier.add(ring);
+
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      addCandle(chandelier, Math.cos(ang) * 1.22, -3.76, Math.sin(ang) * 1.22, 0.24);
+    }
+    const chandLight = new THREE.PointLight(0xff9b42, 4.2, 13);
+    chandLight.position.set(0, -3.5, 0);
+    chandelier.add(chandLight);
+    this.flickerLights.push({ light: chandLight, base: 4.2, phase: 4.7 });
+
+    group.add(chandelier);
+    this.swayingObjects.push({ obj: chandelier, amp: 0.055, speed: 0.72, phase: 0 });
+
+    // Hanging side chains swaying gently in the draft
+    for (const side of [-1, 1]) {
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 4.6, 6), rustyIronMat);
+      chain.geometry.translate(0, -2.3, 0);
+      chain.position.set(side * 5.2, 9.2, -3.6);
+      group.add(chain);
+      this.swayingObjects.push({ obj: chain, amp: 0.09, speed: 0.95, phase: side * 1.4 });
+    }
+
+    // 9. Distant Thunderstorm Lightning Flash Light (animated in update())
+    const lightning = new THREE.DirectionalLight(0xbcd8ff, 0);
+    lightning.position.set(0, 9, -12);
+    group.add(lightning);
+    this.lightningLight = lightning;
+    this.nextLightningTime = 4.0;
+
+    // 10. Creeping Cold Crypt Ground Mist & Drifting Ash/Dust Motes
+    this.addMistPlane(group, 0x3b495c, 0.36);
+    this.addAmbientParticles(
+      group,
+      190,
+      0x94a3b8,
+      0.09,
+      { x: 13, yMin: 0.15, yMax: 8.5, zMin: -7, zMax: 4 },
+      -0.32,
+      true
+    );
   }
 
   private buildHellsKingdom(group: THREE.Group): void {
@@ -579,6 +1201,28 @@ export class ArenaSystem {
       fl.light.intensity = fl.base * (0.86 + Math.sin(elapsed * 9.5 + fl.phase) * 0.1 + Math.sin(elapsed * 23 + fl.phase) * 0.05);
     }
 
+    for (const sw of this.swayingObjects) {
+      sw.obj.rotation.z = Math.sin(elapsed * sw.speed + sw.phase) * sw.amp;
+      sw.obj.rotation.x = Math.cos(elapsed * sw.speed * 0.7 + sw.phase) * sw.amp * 0.45;
+    }
+
+    // Occasional eerie thunderstorm double-flash lightning in Abandoned Church
+    if (this.lightningLight) {
+      if (elapsed >= this.nextLightningTime) {
+        const dtFlash = elapsed - this.nextLightningTime;
+        if (dtFlash < 0.09) {
+          this.lightningLight.intensity = 6.5;
+        } else if (dtFlash < 0.17) {
+          this.lightningLight.intensity = 0.6;
+        } else if (dtFlash < 0.29) {
+          this.lightningLight.intensity = 9.0 * (1 - (dtFlash - 0.17) / 0.12);
+        } else {
+          this.lightningLight.intensity = 0;
+          this.nextLightningTime = elapsed + 6.5 + Math.random() * 6.5;
+        }
+      }
+    }
+
     for (const v of this.traffic) {
       v.mesh.position.x += v.speed * dt;
       if (v.speed > 0 && v.mesh.position.x > v.limitX) v.mesh.position.x = -v.limitX;
@@ -621,6 +1265,8 @@ export class ArenaSystem {
     }
     this.shaderMaterials = [];
     this.flickerLights = [];
+    this.swayingObjects = [];
+    this.lightningLight = null;
     this.ambientParticles = null;
     this.traffic = [];
     this.mainDirLight = null;

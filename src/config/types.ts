@@ -1,5 +1,5 @@
-﻿export type FighterId = 'frost' | 'inferno' | 'nyx' | 'titan';
-export type ArenaId = 'temple' | 'hell' | 'cyber' | 'frozen';
+export type FighterId = 'frost' | 'inferno' | 'nyx' | 'titan';
+export type ArenaId = 'temple' | 'hell' | 'cyber' | 'frozen' | 'church';
 export type GameMode = 'vs_ai' | 'local_2p' | 'arcade' | 'training';
 export type AIDifficulty = 'easy' | 'normal' | 'hard' | 'expert';
 export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra';

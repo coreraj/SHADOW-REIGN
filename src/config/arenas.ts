@@ -53,10 +53,24 @@ export const ARENAS: Record<ArenaId, ArenaConfig> = {
     skyBottomColor: '#1f3b57',
     accentHex: '#38bdf8',
   },
+  church: {
+    id: 'church',
+    name: 'ABANDONED CHURCH',
+    subtitle: 'Horror · Chapel of the Forsaken',
+    description: 'Decaying Gothic cathedral with shattered stained glass, flickering candelabras, overturned pews, swaying iron chains, creeping crypt fog, and distant lightning.',
+    boundsX: 7.5,
+    ambientColor: 0x222a38,
+    fogColor: 0x07090e,
+    fogDensity: 0.032,
+    skyTopColor: '#020307',
+    skyBottomColor: '#0d1424',
+    accentHex: '#dc2626',
+  },
 };
 
 export const ARENA_LIST: ArenaConfig[] = [
   ARENAS.temple,
+  ARENAS.church,
   ARENAS.hell,
   ARENAS.cyber,
   ARENAS.frozen,
